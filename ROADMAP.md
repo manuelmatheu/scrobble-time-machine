@@ -2,7 +2,18 @@
 
 A living document tracking planned features, improvements, and ideas for future development.
 
-## v2.13 (current) ✅
+## v2.14 (current) ✅
+
+- [x] History from ListenBrainz (design: `docs/superpowers/specs/2026-12-03-listenbrainz-source-design.md`): Last.fm put its API behind Pro on 2026-12-01 (error 33 for every read). Library, Moments, one year and Mix pick a random time weighted by the yearly totals and read the listens around it; the home card count and the year list come from the same stats
+- [x] Discover: similar artists and their top songs from ListenBrainz, seeded by your top artists there (else Spotify's, found on MusicBrainz); Last.fm's station stays, for an optional Last.fm username
+- [x] Play counts (Discover's skip check, the artist panel) from ListenBrainz's all-time stats; the Last.fm bio is gone
+- [x] Listens recorded from Spotify play by their Spotify ID (no search)
+- [x] No Last.fm API key any more; README "Set up ListenBrainz"
+- [ ] Later: an artist bio from Wikipedia (MusicBrainz links it)
+
+---
+
+## v2.13 ✅
 
 - [x] Bring your own Spotify app (Design canvas "Bring your own Spotify app", option A, https://claude.ai/artifact/Cu5x3R7Lt7oM3xkwW6yZJA): the first-run screen's step 2 asks for the Client ID of the visitor's own Spotify app (checklist, Redirect URI with Copy, format check); stored in the browser, used for every login and refresh. No built-in Client ID on the public copy, so anyone can use it, each within their own app's 5-user limit
 - [x] The Spotify badge is a menu: your app (shortened Client ID), Use a different Spotify app, Spotify's dashboard, Disconnect
