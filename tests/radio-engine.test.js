@@ -14,6 +14,7 @@ load("ui.js");
 load("player.js");
 const realSpotifySearch = global.spotifySearch;  // the real one, before the tests stub it
 const realSpotifyTrackById = global.spotifyTrackById;
+const realSpotifyArtistTopTracks = global.spotifyArtistTopTracks;
 const realSpotifyPlay = global.spotifyPlay;
 const realShowStatus = global.showStatus;
 
@@ -358,6 +359,26 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
     assert.equal(emptyErr, "Your ListenBrainz history is empty. If you just started an import from Last.fm, it can take a few hours.");
     assert.equal(played.length, 0);
     assert.equal(global.document.getElementById("radioView").style.display, "none", "the radio view does not open");
+    // 12r. ListenBrainz stops answering after the home card read the stats: the start says so, not "No tracks matched"
+    run("radioStop()"); await new Promise(r => setImmediate(r)); reset(); played = [];
+    run("libraryStatsCache = { user: 'tester', stats: { years: null, span: { oldest: 1400000000, latest: 1600000000 }, total: 4321 }, at: Date.now() };");
+    const keepReads = global.lbListens; global.window.scrollTo = () => {};  // the view opens again (12n hid it)
+    global.lbListens = async () => { throw Object.assign(new Error("ListenBrainz is not answering"), { status: 0 }); };
+    let downErr = ""; global.showStatus = (m, t) => { if (t === "error") downErr = m; };
+    await run("startRadio()");
+    assert.equal(downErr, "ListenBrainz is not answering. Try again in a moment.");
+    assert.equal(played.length, 0);
+    global.lbListens = keepReads;
+    // 12s. Discover checks the username too: a name ListenBrainz does not know stops the start (its stats would vet nothing)
+    run("radioStop()"); await new Promise(r => setImmediate(r)); reset(); played = [];
+    run("radioStation = 'discover'; libraryStatsCache = { user: '', stats: null, at: 0 };");
+    const keepCount = global.lbListenCount;
+    global.lbListenCount = async () => { throw Object.assign(new Error("no such user"), { status: 404 }); };
+    let userErr = ""; global.showStatus = (m, t) => { if (t === "error") userErr = m; };
+    await run("startRadio()");
+    assert.equal(userErr, "No ListenBrainz user called tester. Check the name, or create an account at listenbrainz.org.");
+    assert.equal(played.length, 0);
+    global.lbListenCount = keepCount; global.showStatus = keepShow; run("radioStation = 'library';");
     run("radioStop()");  // the background fill of the last start must not leak into the next tests
     await new Promise(r => setImmediate(r));
     global.spotifyPlay = async (token, uris) => { played.push(uris); return true; };
@@ -470,6 +491,45 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   await run("radioFill(1)");
   assert.equal(stationUsers.length, 0);
   assert.ok(!statuses.some(m => /Last\.fm/.test(m)), "an optional field is not an error: the hint sits by the field");
+
+  // 12q. ListenBrainz refuses an artist's top songs (a 401: it asks some callers for a token now): the songs come from a
+  // Spotify search for the artist instead, and after a 401 ListenBrainz is not asked again this page
+  dReset(); run("radioLastfmUser = ''; lbTopSongsOff = false;");
+  const topAsked = [], artistSearched = [], keepTop = global.lbArtistTopRecordings, keepWarn = console.warn; console.warn = () => {};
+  global.lbArtistTopRecordings = async mbid => { topAsked.push(mbid); throw Object.assign(new Error("ListenBrainz error"), { status: 401 }); };
+  global.spotifyArtistTopTracks = async (token, artist) => { artistSearched.push(artist); return ["Spotify Cut"]; };
+  global.spGet = async path => path.startsWith("/me/library/contains") ? [false] : { items: [] };
+  assert.equal(await run("radioFill(1)"), 1);
+  assert.equal(run("trackMeta[0].name"), "Spotify Cut");
+  assert.deepEqual(artistSearched, ["Sim One"]);
+  run("discoverTopCache = {}; discoverUsedArtists = new Set();");
+  await run("radioFill(1)");
+  assert.equal(topAsked.length, 1, "after a 401 ListenBrainz is not asked again");
+  assert.equal(artistSearched.length, 2);
+  // an artist ListenBrainz knows no songs of is searched on Spotify too
+  dReset(); run("radioLastfmUser = ''; lbTopSongsOff = false;"); artistSearched.length = 0;
+  global.lbArtistTopRecordings = async () => [];
+  assert.equal(await run("radioFill(1)"), 1);
+  assert.deepEqual(artistSearched, ["Sim One"]);
+  global.lbArtistTopRecordings = keepTop; run("lbTopSongsOff = false;"); console.warn = keepWarn;
+
+  // 12q2. the real artist search: the artist's most popular songs on Spotify (only theirs), each one ready for the song search
+  {
+    const keepFetch = global.fetch; const urls = [];
+    global.fetch = async url => { urls.push(url); return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ tracks: { items: [
+      { uri: "spotify:track:s1", name: "Spotify Cut", artists: [{ name: "Sim One" }] },
+      { uri: "spotify:track:x", name: "Other Song", artists: [{ name: "Somebody Else" }] },
+      { uri: "spotify:track:s2", name: "Second", artists: [{ name: "Sim One" }] }] } }) }; };
+    run("searchCache = {}; spotifyBlockedUntil = 0; lastSearchError = null;");
+    assert.deepEqual(await realSpotifyArtistTopTracks("t", "Sim One"), ["Spotify Cut", "Second"]);
+    const q = new URL(urls[0]).searchParams;
+    assert.equal(q.get("q"), 'artist:"Sim One"'); assert.equal(q.get("limit"), "10"); assert.equal(q.get("type"), "track");
+    assert.equal(run("searchCache['sim one||spotify cut'].uri"), "spotify:track:s1", "the song search that follows costs nothing");
+    run("spotifyBlockedUntil = Date.now() + 60000"); urls.length = 0;
+    assert.deepEqual(await realSpotifyArtistTopTracks("t", "Sim One"), []);
+    assert.equal(urls.length, 0, "nothing is sent during a Spotify cooldown");
+    global.fetch = keepFetch; run("searchCache = {}; spotifyBlockedUntil = 0;");
+  }
 
   // 12d. Discover without the user-top-read scope: the station still plays, and the app asks to reconnect
   dReset();
@@ -606,6 +666,13 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   global.lbYearCounts = async () => [{ year: 2010, from: 1262304000, to: 1293839999, count: 30000 }, { year: 2026, from: 1767225600, to: 1798761599, count: 20000 }];
   run("libraryStatsCache = { user: '', stats: null, at: 0 };");
   assert.equal((await run("radioLibraryStats('Owner')")).years.length, 2, "stats that cover the history are used");
+  assert.equal((await run("radioLibraryStats('Owner')")).rest, null, "complete stats leave nothing uncounted");
+  // stats that know most of the history but not its oldest years: those listens are one more row (rest), before the counted years
+  global.lbYearCounts = async () => [{ year: 2026, from: 1767225600, to: 1798761599, count: 30000 }];
+  run("libraryStatsCache = { user: '', stats: null, at: 0 };");
+  const part = await run("radioLibraryStats('Owner')");
+  assert.equal(part.years.length, 1);
+  assert.deepEqual(part.rest, { from: 1100000000, to: 1767225599, count: 20000 });
   // a 404 names the user; anything else says ListenBrainz is not answering
   run("libraryStatsCache = { user: '', stats: null, at: 0 };");
   global.lbListenCount = async () => { throw Object.assign(new Error("no such user"), { status: 404 }); };

@@ -227,6 +227,17 @@ async function spotifySearch(token, artist, track) {
   return res.item;
 }
 
+// An artist's most popular songs on Spotify (names, best first, only that artist's): Discover's source when ListenBrainz
+// will not give them. Every hit goes into the search cache, so the song search that follows sends nothing. [] during a
+// cooldown or on a failure.
+async function spotifyArtistTopTracks(token, artist) {
+  if (!token || spotifyBlockedFor() > 0) return [];
+  const res = await runSpotifySearch(token, 'artist:"' + String(artist).replace(/"/g, "") + '"', undefined, 10);
+  const mine = (res.items || []).filter(it => it && it.name && (it.artists || []).some(a => spotifyLooseMatch(a.name, artist)));
+  mine.forEach(it => { searchCache[(artist + "||" + it.name).toLowerCase()] = it; });
+  return mine.map(it => it.name);
+}
+
 // A listen ListenBrainz recorded from Spotify carries the track's ID: one exact lookup instead of a search (no mismatch).
 // Same cache key and the same 429 handling as spotifySearch; null when Spotify has no such track or the call failed.
 async function spotifyTrackById(token, id, artist, track, retries) {

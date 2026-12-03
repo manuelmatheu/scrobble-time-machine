@@ -112,6 +112,7 @@ let discoverPool = [];               // candidates waiting to be vetted: { artis
 let discoverSeeds = null;            // names of your recent top artists (null = not loaded yet)
 let discoverSeedRound = 0, discoverSimilarCache = {}, discoverTopCache = {}, discoverUsedArtists = new Set();
 let discoverNeedsReconnect = false, discoverWarnedEmpty = false, discoverWarnedStats = false;
+let lbTopSongsOff = false;  // ListenBrainz refused an artist's top songs (401, it asks some callers for a token): Spotify's artist search gives them for the rest of the page
 let radioLastfmUser = "";  // the optional Last.fm username: only Discover's Last.fm station uses it
 let radioInfoIdx = -1;          // index whose bio/plays panel is showing (or loading)
 let radioPlayMapsCache = {};  // radioPlayMaps(): your play counts from ListenBrainz stats (a promise per lowercased user)

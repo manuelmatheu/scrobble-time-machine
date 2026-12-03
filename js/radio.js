@@ -15,8 +15,10 @@ function radioPickTime(weights, rand) {
 }
 
 // The weight rows for a session: years (from ListenBrainz stats, or null when they are not computed) clipped to the span of
-// the history; one year keeps only its own row. Without stats the whole span (or the year inside it) is one row.
-function radioWeightsFor(years, year, span) {
+// the history; one year keeps only its own row. Without stats the whole span (or the year inside it) is one row. rest: the
+// listens the stats have not counted yet, before the counted years ({ from, to, count }, or null): one more row, and a year
+// inside it that the stats do not know is a uniform row of its own.
+function radioWeightsFor(years, year, span, rest) {
   const clip = (from, to, count) => {
     const f = Math.max(from, span.oldest), t = Math.min(to, span.latest);
     return f <= t ? [{ from: f, to: t, count }] : [];
@@ -26,7 +28,11 @@ function radioWeightsFor(years, year, span) {
     const yr = radioYearRange(year);
     return clip(yr.from, yr.to, 1);
   }
-  return [].concat(...years.filter(y => !year || y.year === year).map(y => clip(y.from, y.to, y.count)));
+  const rows = [].concat(...years.filter(y => !year || y.year === year).map(y => clip(y.from, y.to, y.count)));
+  if (!year) return rest ? rows.concat(clip(rest.from, rest.to, rest.count)) : rows;
+  if (rows.length || !rest) return rows;
+  const yr = radioYearRange(year);
+  return yr.to >= rest.from && yr.from <= rest.to ? clip(yr.from, yr.to, 1) : [];
 }
 
 // One random listen among those inside range (all of them without a range), as a Library pick; null when none is inside
@@ -55,11 +61,14 @@ function radioStatsHtml(artist, artistPlays, track, trackPlays, esc) {
   return s + ".";
 }
 
-// A name as play counts are keyed: case, extra spaces, a leading "the" and remaster / version tags do not count
-// ("The Beatles" = "beatles", "Song - 2011 Remaster" = "song"), so a song played often is recognised from any source
+// A name as play counts are keyed: case, accents, curly quotes, extra spaces, a leading "the" and remaster / version tags do
+// not count ("The Beatles" = "beatles", "Song - 2011 Remaster" = "song", "Don’t" = "Don't"), so a song played often is
+// recognised from any source. A live version is a different recording: "Song - Live Version" stays apart.
 function radioNameKey(s) {
-  return String(s || "").toLowerCase().replace(/\s+/g, " ").trim()
-    .replace(/ - [^-]*\b(remaster(ed)?|version|mono|stereo)\b[^-]*$/, "")
+  return String(s || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\u2018\u2019\u02bc`]/g, "'").replace(/[\u201c\u201d]/g, '"')
+    .toLowerCase().replace(/\s+/g, " ").trim()
+    .replace(/ - ([^-]*)$/, (m, tail) => /\b(remaster(ed)?|version|mono|stereo)\b/.test(tail) && !/\blive\b/.test(tail) ? "" : m)
     .replace(/ [(\[][^)\]]*\bremaster(ed)?\b[^)\]]*[)\]]$/, "")
     .trim().replace(/^the /, "");
 }
@@ -301,10 +310,17 @@ async function radioLibraryStats(user) {
   try {
     [span, total, years] = await Promise.all([lbListens(user, { count: 1 }), lbListenCount(user), lbYearCounts(user).catch(() => null)]);
   } catch (e) {
-    throw new Error(e && e.status === 404 ? lbMsgNoUser(user) : LB_MSG_UNREACHABLE);
+    throw Object.assign(new Error(e && e.status === 404 ? lbMsgNoUser(user) : LB_MSG_UNREACHABLE), { status: e ? e.status : 0 });
   }
   const counted = (years || []).reduce((a, y) => a + y.count, 0);
-  const stats = { years: years && years.length && counted >= total / 2 ? years : null, span: { oldest: span.oldest, latest: span.latest }, total };
+  const useYears = !!(years && years.length && counted >= total / 2);
+  // stats that know most of the history but not its oldest listens yet (an import still being counted): those are the rest
+  let rest = null;
+  if (useYears && counted < total) {
+    const first = Math.min(...years.map(y => y.from));
+    if (span.oldest && span.oldest < first) rest = { from: span.oldest, to: first - 1, count: total - counted };
+  }
+  const stats = { years: useYears ? years : null, span: { oldest: span.oldest, latest: span.latest }, total, rest };
   libraryStatsCache = { user: user.toLowerCase(), stats, at: Date.now() };
   return stats;
 }
@@ -362,7 +378,16 @@ async function discoverSimilarCandidates() {
     await Promise.all(fresh.map(async a => {
       discoverUsedArtists.add(a.name.toLowerCase());
       if (!discoverTopCache[a.mbid]) {
-        try { discoverTopCache[a.mbid] = (await lbArtistTopRecordings(a.mbid)).slice(0, 10); } catch { return; }
+        // ListenBrainz's top songs first; it may ask for a token (401, then it is skipped for the rest of the page), fail, or
+        // know none: then Spotify's artist search, whose hits also save the song search that follows
+        let songs = [];
+        if (!lbTopSongsOff) {
+          try { songs = await lbArtistTopRecordings(a.mbid); }
+          catch (e) { if (e && e.status === 401) { lbTopSongsOff = true; console.warn("ListenBrainz refused artist top songs (401): using Spotify's artist search"); } }
+        }
+        if (!songs.length) songs = await spotifyArtistTopTracks(await getSpotifyToken(), a.name).catch(() => []);
+        if (!songs.length) return;  // not cached: a failure is tried again later
+        discoverTopCache[a.mbid] = songs.slice(0, 10);
       }
       const options = discoverTopCache[a.mbid].filter(t => !radioSeen.has(radioTrackKey(a.name, t)));
       if (options.length) out.push({ artist: a.name, track: options[Math.floor(Math.random() * options.length)], source: "Similar to " + seed.name });
@@ -546,14 +571,20 @@ async function startRadio() {
       const stats = await radioLibraryStats(user);
       if (sid !== radioSession) return;
       if (!stats.total) throw new Error(LB_MSG_EMPTY);
-      radioWeights = radioWeightsFor(stats.years, radioActiveYear, stats.span);
+      radioWeights = radioWeightsFor(stats.years, radioActiveYear, stats.span, stats.rest);
       if (!radioWeights.length) throw new Error(radioActiveYear ? "No listens in " + radioActiveYear + ". Pick another year." : LB_MSG_EMPTY);
+    } else {
+      // Discover reads no listens, but its play counts come from this name: one ListenBrainz does not know stops the start.
+      // An empty history is fine here, and so is ListenBrainz not answering (the Last.fm station may still play).
+      try { await radioLibraryStats(user); } catch (e) { if (e.status === 404) throw e; }
+      if (sid !== radioSession) return;
     }
     showRadioView();
     // Playback starts with the first match; the rest of the queue is fetched while it plays (see the top-up below)
     const added = await radioFill(RADIO_START_TRACKS);
     if (sid !== radioSession) return;
-    if (!added) throw new Error(spotifyBlockedFor() > 0 ? spotifyLimitMessage() : spotifyNoMatchMessage());
+    // nothing found: Spotify's cooldown, else reads that kept failing (ListenBrainz down or limiting), else no match on Spotify
+    if (!added) throw new Error(spotifyBlockedFor() > 0 ? spotifyLimitMessage() : radioFailures > 0 ? LB_MSG_UNREACHABLE : spotifyNoMatchMessage());
     radioRenderQueue();
     const token = await getSpotifyToken();
     if (!token) throw new Error("Spotify expired. Reconnect.");
@@ -1013,10 +1044,11 @@ async function refreshLibraryYears() {
   libraryYears.first = radioFirstYear(stats);
   radioFillYears();
 }
-// The year of the first listen: from the yearly stats, else from the oldest listen; 0 when unknown
+// The year of the first listen: from the yearly stats (unless they have not counted the oldest listens yet), else from the
+// oldest listen; 0 when unknown
 function radioFirstYear(stats) {
   if (!stats) return 0;
-  if (stats.years && stats.years.length) return Math.min(...stats.years.map(y => y.year));
+  if (stats.years && stats.years.length && !stats.rest) return Math.min(...stats.years.map(y => y.year));
   return stats.span && stats.span.oldest ? new Date(stats.span.oldest * 1000).getFullYear() : 0;
 }
 

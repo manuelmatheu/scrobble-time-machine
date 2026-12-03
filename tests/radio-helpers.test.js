@@ -21,6 +21,14 @@ assert.deepEqual(r.radioWeightsFor(null, null, { oldest: 150, latest: 250 }), [{
 const y14r = r.radioYearRange(2014);
 assert.deepEqual(r.radioWeightsFor(null, 2014, { oldest: y14r.from + 50, latest: 2e9 }), [{ from: y14r.from + 50, to: y14r.to, count: 1 }]);
 assert.deepEqual(r.radioWeightsFor(null, 2014, { oldest: y14r.to + 1, latest: 2e9 }), []);
+// partly computed stats: the listens they have not counted yet (before the counted years) are one more row, so old years
+// stay reachable; one year inside that stretch is a uniform row of its own
+const REST = { from: 20, to: 99, count: 40 };
+assert.deepEqual(r.radioWeightsFor(YC, null, { oldest: 20, latest: 299 }, REST), [{ from: 100, to: 199, count: 5 }, { from: 200, to: 299, count: 7 }, { from: 20, to: 99, count: 40 }]);
+assert.deepEqual(r.radioWeightsFor(YC, 2011, { oldest: 20, latest: 299 }, REST), [{ from: 200, to: 299, count: 7 }]);
+const y05r = r.radioYearRange(2005), REST05 = { from: y05r.from - 1000, to: y05r.to + 1000, count: 9 };
+assert.deepEqual(r.radioWeightsFor([{ year: 2020, from: y05r.to + 2000, to: y05r.to + 3000, count: 5 }], 2005, { oldest: REST05.from, latest: 2e9 }, REST05), [{ from: y05r.from, to: y05r.to, count: 1 }]);
+assert.deepEqual(r.radioWeightsFor(YC, 2009, { oldest: 100, latest: 299 }, null), [], "no rest: a year the stats do not know has nothing");
 
 // radioPickFromListens: one random listen inside the range, as a Library pick
 const L = (track, uts, spotifyId) => ({ artist: "Radiohead", track, album: "OK Computer", uts, spotifyId: spotifyId || null });
@@ -111,6 +119,12 @@ assert.equal(r.radioNameKey("Hey  Jude"), "hey jude");
 assert.equal(r.radioNameKey("Song - Mono Version"), "song");
 assert.notEqual(r.radioNameKey("Theme"), r.radioNameKey("me"));
 assert.equal(r.radioNameKey(undefined), "");
+// typographic quotes and accents from MusicBrainz names match the plain ones; a live version stays apart
+assert.equal(r.radioNameKey("Don’t Stop Me Now"), r.radioNameKey("Don't Stop Me Now"));
+assert.equal(r.radioNameKey("Th’ Legendary Shack*Shakers"), r.radioNameKey("Th' Legendary Shack*Shakers"));
+assert.equal(r.radioNameKey("“Heroes”"), r.radioNameKey('"Heroes"'));
+assert.equal(r.radioNameKey("Beyoncé"), r.radioNameKey("Beyonce"));
+assert.notEqual(r.radioNameKey("Song - Live Version"), r.radioNameKey("Song"));
 
 // radioPlaysText / radioStatsHtml
 assert.equal(r.radioPlaysText(1), "1 time");
@@ -135,6 +149,8 @@ assert.equal(r.radioFirstYear({ years: [{ year: 2012 }, { year: 2009 }], span: {
 assert.equal(r.radioFirstYear({ years: null, span: { oldest: Math.floor(new Date(2011, 5, 1).getTime() / 1000) } }), 2011);
 assert.equal(r.radioFirstYear({ years: null, span: { oldest: 0 } }), 0);
 assert.equal(r.radioFirstYear(null), 0);
+// stats that have not counted the oldest listens yet: the list starts at the oldest listen
+assert.equal(r.radioFirstYear({ years: [{ year: 2020 }], span: { oldest: Math.floor(new Date(2006, 5, 1).getTime() / 1000) }, rest: { from: 1, to: 2, count: 3 } }), 2006);
 
 // radioMomentFromTracks: listens (newest first) -> the run around one point, oldest first
 const sc = (name, uts, extra) => Object.assign({ artist: "A", track: name, album: "Al", uts, spotifyId: null }, extra);
