@@ -1,8 +1,6 @@
 // ═════════════════════════════════════════════════════════════════════════════
 // CONFIG
 // ═════════════════════════════════════════════════════════════════════════════
-// The Last.fm key is shared by everyone: it only names the app, and Last.fm returns whatever user is asked for.
-const LASTFM_API_KEY = "177b9e8ee70fe2325bfff606cfdaee23";
 // Spotify: every visitor brings their own app (Development Mode allows 5 users per app) and pastes its Client ID on the
 // first-run screen; it is kept in their browser (spotifyClientId(), spotify.js). A self-hosted copy may build one in here
 // instead, and the step goes away for its visitors.
@@ -10,7 +8,19 @@ const SPOTIFY_CLIENT_ID = "";
 // With a built-in Client ID: the domains it is registered for (its redirect URIs), or [] to skip the check. On any other
 // domain the page shows "Setup required" instead of sending people to someone else's Spotify app.
 const KEYS_HOSTS = [];
-const SPOTIFY_REDIRECT_URI = window.location.origin + window.location.pathname;
+// ListenBrainz: the listening history (free, public reads, no key). Every request goes from the browser (CORS is open).
+const LB_API = "https://api.listenbrainz.org/1";
+const LB_LABS_API = "https://labs.api.listenbrainz.org";
+const LB_SIMILAR_ALGO = "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30";
+const LB_MAX_WAIT_MS = 10000;      // a rate-limit window this short is waited out instead of failing
+const LB_SONG_WINDOW = 25;         // listens read before a random time; one of them is picked (spreads picks out of silences)
+const LB_VET_ARTIST_PAGES = 3;     // pages of 1000 top artists loaded for play counts
+const LB_VET_RECORDING_PAGES = 3;  // pages of 1000 top songs loaded for play counts
+const LB_MSG_EMPTY = "Your ListenBrainz history is empty. If you just started an import from Last.fm, it can take a few hours.";
+const LB_MSG_STATS = "Your ListenBrainz stats aren't ready yet, so Discover can't skip songs you know.";
+const LB_MSG_UNREACHABLE = "ListenBrainz is not answering. Try again in a moment.";
+const lbMsgNoUser = name => "No ListenBrainz user called " + name + ". Check the name, or create an account at listenbrainz.org.";
+const SPOTIFY_REDIRECT_URI =window.location.origin + window.location.pathname;
 const SPOTIFY_SCOPES = "user-modify-playback-state user-read-playback-state user-read-currently-playing playlist-modify-private playlist-modify-public streaming user-library-modify user-library-read user-top-read";
 const SEARCH_DELAY = 500; // ms between search calls
 const POLL_INTERVAL = 5000; // ms between now-playing polls
@@ -37,10 +47,9 @@ let sessionQueue = new Set();
 let sessionPaused = false;
 
 const $ = id => document.getElementById(id);
-// No Last.fm key, or a built-in Client ID on a domain it is not registered for (see KEYS_HOSTS). No built-in ID is fine:
-// each visitor pastes their own.
-function stmSetupNeeded(host, lfmKey = LASTFM_API_KEY, clientId = SPOTIFY_CLIENT_ID) {
-  if (!lfmKey || lfmKey === "YOUR_LASTFM_API_KEY") return true;
+// A built-in Client ID on a domain it is not registered for (see KEYS_HOSTS). No built-in ID is fine: each visitor pastes
+// their own. (ListenBrainz needs no key.)
+function stmSetupNeeded(host, clientId = SPOTIFY_CLIENT_ID) {
   if (!clientId || clientId === "YOUR_SPOTIFY_CLIENT_ID") return false;
   return KEYS_HOSTS.length > 0 && KEYS_HOSTS.indexOf(host) < 0;
 }
@@ -56,13 +65,14 @@ let likedSet = new Set();
 // Library Radio
 const RADIO_START_TRACKS = 1;   // tracks matched before playback starts: the first sound should not wait for a full queue
 const RADIO_REFILL = 8;         // tracks added per top-up
-const RADIO_CONCURRENCY = 4;    // parallel Last.fm requests per round
-const RADIO_MAX_ATTEMPTS = 40;  // Last.fm fetches per fill before giving up
+const RADIO_CONCURRENCY = 4;    // parallel ListenBrainz reads per round
+const RADIO_MAX_ATTEMPTS = 40;  // ListenBrainz reads per fill before giving up
 const RADIO_UPNEXT_ROWS = 6;    // rows shown in the Up next list (phones, tablets)
 const RADIO_UPNEXT_ROWS_WIDE = 8;  // ...and on wide desktop (1100px and up), where the list panel is taller and the rows tighter
 const RADIO_ROW_PX_WIDE = 51;     // height of one Up next row in the wide panel (5px + 40px cover + 5px + 1px divider); the list shows as many as fit
 const RADIO_LOW_WATER = RADIO_UPNEXT_ROWS - 1;  // top up when fewer than a full Up next list remains after the current one (phones)
-let radioActive = false, radioUser = "", radioTotal = 0;
+let radioActive = false, radioUser = "";
+let radioWeights = [];  // Library sampling: [{ from, to, count }] rows a random time is picked from (radioPickTime)
 let radioSession = 0;           // bumped on every start/stop; stale fills compare against it
 let radioSeen = new Set();      // artist||track keys already picked this session
 let radioRefilling = false, radioExhausted = false, radioFailures = 0;
@@ -70,7 +80,7 @@ let radioCurrentUri = null, radioLastPos = 0;  // now-playing fallback when the 
 let radioPaused = false, radioPendingReissue = false;  // new tracks not in Spotify's context yet: re-issue on resume (no SDK) or at the end of the last queued track (SDK)
 let radioCarry = [];           // picks a fill collected but did not use because it was done: the next fill uses them first
 let radioStartedAt = 0;        // when the session's first play went out (for a few seconds there is no position reading to time a swap from)
-let homeTotalCache = { user: "", total: 0, at: 0 };  // the scrobble count the home card already fetched (startRadio reuses it)
+let libraryStatsCache = { user: "", stats: null, at: 0 };  // radioLibraryStats(): the home card's fetch, reused by startRadio
 const HOME_TOTAL_FRESH_MS = 10 * 60 * 1000;
 let radioSeaming = false;      // a seam swap is in flight (the 250ms timer must not start another)
 let radioContextLastUri = null;  // last URI of the most recent play we issued: after it Spotify has nothing of ours (set by spotifyPlay)
@@ -101,9 +111,11 @@ const DISCOVER_SEEDS_PER_ROUND = 2;  // top artists expanded per pool refill
 let discoverPool = [];               // candidates waiting to be vetted: { artist, track, source }
 let discoverSeeds = null;            // names of your recent top artists (null = not loaded yet)
 let discoverSeedRound = 0, discoverSimilarCache = {}, discoverTopCache = {}, discoverUsedArtists = new Set();
-let discoverNeedsReconnect = false, discoverWarnedEmpty = false;
+let discoverNeedsReconnect = false, discoverWarnedEmpty = false, discoverWarnedStats = false;
+let lbTopSongsOff = false;  // ListenBrainz refused an artist's top songs (401, it asks some callers for a token): Spotify's artist search gives them for the rest of the page
+let radioLastfmUser = "";  // the optional Last.fm username: only Discover's Last.fm station uses it
 let radioInfoIdx = -1;          // index whose bio/plays panel is showing (or loading)
-let radioArtistCache = {}, radioTrackCache = {};  // Last.fm getInfo results (promises), by artist / artist||track
+let radioPlayMapsCache = {};  // radioPlayMaps(): your play counts from ListenBrainz stats (a promise per lowercased user)
 // Library options: how it plays ("songs" = random scrobbles, "moments" = stretches of consecutive scrobbles, in order)
 // and when (0 = every year, else one year). radioHow / radioYear are the home card's picks; the active ones belong to the session.
 let radioHow = "songs", radioActiveHow = "songs";

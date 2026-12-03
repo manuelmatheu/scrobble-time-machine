@@ -1,32 +1,43 @@
 const assert = require("node:assert/strict");
 const r = require("../js/radio.js");
 
-// radioPickPage: uniform over 1..total, both ends reachable
-assert.equal(r.radioPickPage(10, () => 0), 1);
-assert.equal(r.radioPickPage(10, () => 0.5), 6);
-assert.equal(r.radioPickPage(10, () => 0.999999), 10);
-assert.equal(r.radioPickPage(1, () => 0.7), 1);
+// radioPickTime: a year in proportion to its listens, then a uniform second inside it
+const seq = (...v) => { let k = 0; return () => v[k++]; };
+const W2 = [{ from: 0, to: 9, count: 1 }, { from: 100, to: 109, count: 3 }];
+assert.equal(r.radioPickTime(W2, seq(0.2, 0)), 0);
+assert.equal(r.radioPickTime(W2, seq(0.3, 0.999)), 109);
+assert.equal(r.radioPickTime([{ from: 5, to: 5, count: 1 }], seq(0.5, 0.5)), 5);
+let inSecond = 0;
+for (let k = 0; k < 4000; k++) if (r.radioPickTime(W2) >= 100) inSecond++;
+assert.ok(inSecond / 4000 > 0.70 && inSecond / 4000 < 0.80, "weighted by count: " + inSecond / 4000);
 
-// radioTrackKey
-assert.equal(r.radioTrackKey("Radiohead", "Airbag"), "radiohead||airbag");
+// radioWeightsFor: year rows clipped to the history's span; one year keeps its row; no stats = the whole span
+const YC = [{ year: 2010, from: 100, to: 199, count: 5 }, { year: 2011, from: 200, to: 299, count: 7 }];
+assert.deepEqual(r.radioWeightsFor(YC, null, { oldest: 150, latest: 250 }), [{ from: 150, to: 199, count: 5 }, { from: 200, to: 250, count: 7 }]);
+assert.deepEqual(r.radioWeightsFor(YC, 2011, { oldest: 150, latest: 250 }), [{ from: 200, to: 250, count: 7 }]);
+assert.deepEqual(r.radioWeightsFor(YC, null, { oldest: 210, latest: 250 }), [{ from: 210, to: 250, count: 7 }]);  // a row clipped away is dropped
+assert.deepEqual(r.radioWeightsFor(YC, 2009, { oldest: 100, latest: 299 }), []);
+assert.deepEqual(r.radioWeightsFor(null, null, { oldest: 150, latest: 250 }), [{ from: 150, to: 250, count: 1 }]);
+const y14r = r.radioYearRange(2014);
+assert.deepEqual(r.radioWeightsFor(null, 2014, { oldest: y14r.from + 50, latest: 2e9 }), [{ from: y14r.from + 50, to: y14r.to, count: 1 }]);
+assert.deepEqual(r.radioWeightsFor(null, 2014, { oldest: y14r.to + 1, latest: 2e9 }), []);
+// partly computed stats: the listens they have not counted yet (before the counted years) are one more row, so old years
+// stay reachable; one year inside that stretch is a uniform row of its own
+const REST = { from: 20, to: 99, count: 40 };
+assert.deepEqual(r.radioWeightsFor(YC, null, { oldest: 20, latest: 299 }, REST), [{ from: 100, to: 199, count: 5 }, { from: 200, to: 299, count: 7 }, { from: 20, to: 99, count: 40 }]);
+assert.deepEqual(r.radioWeightsFor(YC, 2011, { oldest: 20, latest: 299 }, REST), [{ from: 200, to: 299, count: 7 }]);
+const y05r = r.radioYearRange(2005), REST05 = { from: y05r.from - 1000, to: y05r.to + 1000, count: 9 };
+assert.deepEqual(r.radioWeightsFor([{ year: 2020, from: y05r.to + 2000, to: y05r.to + 3000, count: 5 }], 2005, { oldest: REST05.from, latest: 2e9 }, REST05), [{ from: y05r.from, to: y05r.to, count: 1 }]);
+assert.deepEqual(r.radioWeightsFor(YC, 2009, { oldest: 100, latest: 299 }, null), [], "no rest: a year the stats do not know has nothing");
 
-// radioScrobbleFromTracks
-const base = { name: "Airbag", artist: { "#text": "Radiohead" }, album: { "#text": "OK Computer" }, date: { uts: "1500000000" } };
-assert.deepEqual(r.radioScrobbleFromTracks([base], 5019), { artist: "Radiohead", track: "Airbag", album: "OK Computer", page: 5019, year: 2017 });
-// page 1 carries a now-playing entry first: it must be skipped
-const nowPlaying = { name: "Live", artist: { "#text": "X" }, "@attr": { nowplaying: "true" } };
-assert.equal(r.radioScrobbleFromTracks([nowPlaying, base], 1).track, "Airbag");
-assert.equal(r.radioScrobbleFromTracks([nowPlaying], 1), null);
-// a single object instead of an array
-assert.equal(r.radioScrobbleFromTracks(base, 7).track, "Airbag");
-// empty / missing
-assert.equal(r.radioScrobbleFromTracks([], 3), null);
-assert.equal(r.radioScrobbleFromTracks(undefined, 3), null);
-// artist under .name, no album, no date
-assert.deepEqual(r.radioScrobbleFromTracks([{ name: "N", artist: { name: "A" } }], 1), { artist: "A", track: "N", album: "", page: 1, year: null });
-// missing artist or name
-assert.equal(r.radioScrobbleFromTracks([{ name: "N", artist: {} }], 1), null);
-assert.equal(r.radioScrobbleFromTracks([{ artist: { "#text": "A" } }], 1), null);
+// radioPickFromListens: one random listen inside the range, as a Library pick
+const L = (track, uts, spotifyId) => ({ artist: "Radiohead", track, album: "OK Computer", uts, spotifyId: spotifyId || null });
+const u13 = Math.floor(new Date(2013, 5, 1).getTime() / 1000), u14 = Math.floor(new Date(2014, 5, 1).getTime() / 1000);
+for (const x of [0, 0.5, 0.999]) assert.equal(r.radioPickFromListens([L("late", u14), L("early", u13)], y14r, () => x).track, "late");
+assert.equal(r.radioPickFromListens([L("early", u13)], y14r), null);
+assert.equal(r.radioPickFromListens([], null), null);
+assert.deepEqual(r.radioPickFromListens([L("Airbag", u14, "sp1")], null, () => 0), { artist: "Radiohead", track: "Airbag", album: "OK Computer", page: null, year: 2014, spotifyId: "sp1" });
+assert.equal(r.radioPickFromListens([L("a", u13), L("b", u14)], null, () => 0.99).track, "b");
 
 // radioRemaining / radioUrisFrom (matched is sparse and index-keyed)
 const matched = { 0: "a", 1: "b", 3: "c" };
@@ -63,10 +74,6 @@ assert.equal(r.radioSeamDue(true, true, 0, 0, 1500), false);            // no du
 // Discover helpers
 assert.deepEqual(r.discoverParseStation({ playlist: [{ name: "A", artists: [{ name: "X" }] }, { name: "", artists: [{ name: "Y" }] }, { name: "B", artists: [] }, null] }), [{ artist: "X", track: "A" }]);
 assert.deepEqual(r.discoverParseStation(null), []);
-assert.deepEqual(r.discoverParseSimilarArtists({ similarartists: { artist: [{ name: "P" }, { name: "Q" }] } }), ["P", "Q"]);
-assert.deepEqual(r.discoverParseSimilarArtists({ similarartists: { artist: { name: "Solo" } } }), ["Solo"]);
-assert.deepEqual(r.discoverParseSimilarArtists({}), []);
-assert.deepEqual(r.discoverParseTopTracks({ toptracks: { track: [{ name: "T1" }, { name: "T2" }] } }), ["T1", "T2"]);
 assert.deepEqual(r.discoverInterleave([1, 2, 3, 4, 5], ["a", "b"], 2), [1, 2, "a", 3, 4, "b", 5]);
 assert.deepEqual(r.discoverInterleave([], ["a"], 2), ["a"]);
 assert.deepEqual(r.discoverShuffle([1, 2, 3, 4], () => 0).sort(), [1, 2, 3, 4]);
@@ -104,20 +111,20 @@ assert.equal(r.radioTransportRequest("bogus", false), null);
 // radioVolumeIcon: off, minimum, normal, loud
 assert.deepEqual([0, 1, 33, 34, 66, 67, 100].map(r.radioVolumeIcon), ["ph-speaker-x", "ph-speaker-none", "ph-speaker-none", "ph-speaker-low", "ph-speaker-low", "ph-speaker-high", "ph-speaker-high"]);
 
-// radioParseBio: Last.fm bio summary (HTML) -> plain text + "Read more" url
-const readMore = '<a href="https://www.last.fm/music/Arcade+Fire">Read more on Last.fm</a>';
-assert.deepEqual(r.radioParseBio("Arcade Fire is an indie rock band &amp; more. " + readMore), { text: "Arcade Fire is an indie rock band & more.", url: "https://www.last.fm/music/Arcade+Fire" });
-assert.deepEqual(r.radioParseBio(""), { text: "", url: "" });
-assert.deepEqual(r.radioParseBio(undefined), { text: "", url: "" });
-assert.deepEqual(r.radioParseBio(readMore), { text: "", url: "https://www.last.fm/music/Arcade+Fire" });
-// only http(s) urls are accepted for the Read more link
-assert.deepEqual(r.radioParseBio('Text <a href="javascript:alert(1)">Read more on Last.fm</a>'), { text: "Text", url: "" });
-// inline links keep their words; other tags are stripped; entities decoded; whitespace collapsed
-assert.equal(r.radioParseBio('Founded by <a href="https://x">Win Butler</a> in 2001.').text, "Founded by Win Butler in 2001.");
-assert.equal(r.radioParseBio("Hello <b>world</b>&nbsp;it&#39;s  &quot;ok&quot;\n\nfine<br>next").text, "Hello world it's \"ok\" fine next");
-// long bios are cut at a word boundary with an ellipsis
-const longText = r.radioParseBio(("word ".repeat(200)).trim()).text;
-assert.ok(longText.length <= 603 && longText.endsWith("..."));
+// radioNameKey: names from different sources compare equal (case, spaces, "the", remaster tags)
+assert.equal(r.radioNameKey("The Beatles "), r.radioNameKey("beatles"));
+assert.equal(r.radioNameKey("Song - 2011 Remaster"), r.radioNameKey("song"));
+assert.equal(r.radioNameKey("Song (Remastered 2009)"), "song");
+assert.equal(r.radioNameKey("Hey  Jude"), "hey jude");
+assert.equal(r.radioNameKey("Song - Mono Version"), "song");
+assert.notEqual(r.radioNameKey("Theme"), r.radioNameKey("me"));
+assert.equal(r.radioNameKey(undefined), "");
+// typographic quotes and accents from MusicBrainz names match the plain ones; a live version stays apart
+assert.equal(r.radioNameKey("Don’t Stop Me Now"), r.radioNameKey("Don't Stop Me Now"));
+assert.equal(r.radioNameKey("Th’ Legendary Shack*Shakers"), r.radioNameKey("Th' Legendary Shack*Shakers"));
+assert.equal(r.radioNameKey("“Heroes”"), r.radioNameKey('"Heroes"'));
+assert.equal(r.radioNameKey("Beyoncé"), r.radioNameKey("Beyonce"));
+assert.notEqual(r.radioNameKey("Song - Live Version"), r.radioNameKey("Song"));
 
 // radioPlaysText / radioStatsHtml
 assert.equal(r.radioPlaysText(1), "1 time");
@@ -129,15 +136,6 @@ assert.equal(r.radioStatsHtml("Arcade Fire", 62, "Ready To Start", null), "You'v
 assert.equal(r.radioStatsHtml("Arcade Fire", null, "Ready To Start", 1), "");
 assert.equal(r.radioStatsHtml("A<b>", 2, "T", 1, s => s.replace(/</g, "&lt;")), "You've listened to <strong>A&lt;b></strong> 2 times and <strong>T</strong> 1 time.");
 
-// radioArtistFromInfo / radioTrackPlaysFromInfo: Last.fm getInfo responses (userplaycount is a string)
-assert.deepEqual(r.radioArtistFromInfo({ artist: { bio: { summary: "S" }, stats: { userplaycount: "62" } } }), { bioHtml: "S", plays: 62 });
-assert.deepEqual(r.radioArtistFromInfo({ artist: { stats: { userplaycount: "0" } } }), { bioHtml: "", plays: 0 });
-assert.deepEqual(r.radioArtistFromInfo({ artist: {} }), { bioHtml: "", plays: null });
-assert.deepEqual(r.radioArtistFromInfo(null), { bioHtml: "", plays: null });
-assert.equal(r.radioTrackPlaysFromInfo({ track: { userplaycount: "1" } }), 1);
-assert.equal(r.radioTrackPlaysFromInfo({ track: {} }), null);
-assert.equal(r.radioTrackPlaysFromInfo(undefined), null);
-
 // radioYearRange: a calendar year in local time, as unix seconds; 0 means every year
 assert.equal(r.radioYearRange(0), null);
 const y14 = r.radioYearRange(2014);
@@ -146,25 +144,33 @@ assert.equal(new Date(y14.to * 1000).getFullYear(), 2014);
 assert.equal(new Date((y14.to + 1) * 1000).getFullYear(), 2015);
 assert.equal(new Date((y14.from - 1) * 1000).getFullYear(), 2013);
 
-// radioMomentFromTracks: a Last.fm page (newest first) -> the run around one point, oldest first
-const sc = (name, uts, extra) => Object.assign({ name, artist: { "#text": "A" }, album: { "#text": "Al" }, date: { uts: String(uts) } }, extra);
+// radioFirstYear: the When list starts at the first year with listens, else the oldest listen's year
+assert.equal(r.radioFirstYear({ years: [{ year: 2012 }, { year: 2009 }], span: { oldest: 1 } }), 2009);
+assert.equal(r.radioFirstYear({ years: null, span: { oldest: Math.floor(new Date(2011, 5, 1).getTime() / 1000) } }), 2011);
+assert.equal(r.radioFirstYear({ years: null, span: { oldest: 0 } }), 0);
+assert.equal(r.radioFirstYear(null), 0);
+// stats that have not counted the oldest listens yet: the list starts at the oldest listen
+assert.equal(r.radioFirstYear({ years: [{ year: 2020 }], span: { oldest: Math.floor(new Date(2006, 5, 1).getTime() / 1000) }, rest: { from: 1, to: 2, count: 3 } }), 2006);
+
+// radioMomentFromTracks: listens (newest first) -> the run around one point, oldest first
+const sc = (name, uts, extra) => Object.assign({ artist: "A", track: name, album: "Al", uts, spotifyId: null }, extra);
 const T0 = 1394560000;
 // newest first: an evening session (3 songs, 4 minutes apart), then 5 hours of silence, then an older session of 2
 const page = [sc("e3", T0 + 480), sc("e2", T0 + 240), sc("e1", T0), sc("o2", T0 - 5 * 3600), sc("o1", T0 - 5 * 3600 - 200)];
 const mom = r.radioMomentFromTracks(page, 1, 2 * 3600, 15);
 assert.deepEqual(mom.tracks.map(t => t.track), ["e1", "e2", "e3"]);  // in the order they were played
 assert.equal(mom.start, T0); assert.equal(mom.end, T0 + 480);
-assert.deepEqual(mom.tracks[0], { artist: "A", track: "e1", album: "Al", uts: T0 });
+assert.deepEqual(mom.tracks[0], { artist: "A", track: "e1", album: "Al", uts: T0, spotifyId: null });
 assert.deepEqual(r.radioMomentFromTracks(page, 4, 2 * 3600, 15).tracks.map(t => t.track), ["o1", "o2"]);  // the point picks the session
+assert.equal(r.radioMomentFromTracks([sc("x", T0, { spotifyId: "sp9" })], 0, 3600, 15).tracks[0].spotifyId, "sp9");
 // a long session is cut at max, starting at the point
 const long = []; for (let k = 9; k >= 0; k--) long.push(sc("s" + k, T0 + k * 200));
 assert.deepEqual(r.radioMomentFromTracks(long, 9, 3600, 4).tracks.map(t => t.track), ["s0", "s1", "s2", "s3"]);
 assert.deepEqual(r.radioMomentFromTracks(long, 0, 3600, 4).tracks.map(t => t.track), ["s6", "s7", "s8", "s9"]);
-// the song playing now, entries without a date or artist and a missing page are skipped
-const odd = [sc("now", 0, { "@attr": { nowplaying: "true" }, date: undefined }), sc("ok", T0), { name: "noartist", date: { uts: String(T0 - 10) } }];
+// entries without a time or artist and a missing list are skipped
+const odd = [sc("notime", 0), sc("ok", T0), sc("noartist", T0 - 10, { artist: "" })];
 assert.deepEqual(r.radioMomentFromTracks(odd, 0, 3600, 15).tracks.map(t => t.track), ["ok"]);
 assert.equal(r.radioMomentFromTracks(undefined, 0, 3600, 15), null);
-assert.deepEqual(r.radioMomentFromTracks(sc("single", T0), 0, 3600, 15).tracks.map(t => t.track), ["single"]);  // Last.fm sends one object for one result
 
 // radioMomentLabel / radioMomentChip / radioMomentMeta: the moment's date, part of day and songs
 const at = (y, mo, d, h, mi) => Math.floor(new Date(y, mo - 1, d, h, mi).getTime() / 1000);

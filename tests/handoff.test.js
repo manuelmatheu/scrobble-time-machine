@@ -43,7 +43,7 @@ function fillSession(n, o) {
     run(`matchedUris[${i}] = "${uriOf(i)}"; trackMeta[${i}] = __m; registerUri("${uriOf(i)}", ${i}); sessionQueue.add("${uriOf(i)}"); allTrackCount = ${i + 1}; totalMatched = ${i + 1};`);
   }
   run(`radioUser = "bob"; radioActiveStation = "library"; radioActiveHow = "moments"; radioActiveYear = 2010; radioRange = { from: 1, to: 2 };
-    radioActiveBalance = "balanced"; radioTotal = 99; radioMomentSeq = 4; radioContextLastUri = "${uriOf(n - 1)}"; nowPlayingIndex = ${o.current || 0};`);
+    radioActiveBalance = "balanced"; radioWeights = [{ from: 1, to: 99, count: 99 }]; radioMomentSeq = 4; radioContextLastUri = "${uriOf(n - 1)}"; nowPlayingIndex = ${o.current || 0};`);
   for (let i = 0; i < (o.seen || 0); i++) run(`radioSeen.add("k${i}")`);
 }
 function clearSession() {
@@ -100,7 +100,7 @@ const firePagehide = () => listeners.pagehide();
 function makeNote(sessionId, driverId, uris, o) {
   o = o || {};
   return { v: 1, sessionId, driverId, beatAt: 1, released: false,
-    radio: { username: "amy", station: "library", how: o.moment ? "moments" : "songs", year: 0, range: null, balance: "balanced", total: 50, momentSeq: 1, contextLastUri: uris[uris.length - 1] },
+    radio: { username: "amy", station: "library", how: o.moment ? "moments" : "songs", year: 0, range: null, balance: "balanced", weights: [{ from: 1, to: 50, count: 50 }], momentSeq: 1, contextLastUri: uris[uris.length - 1] },
     songs: uris.map((uri, i) => ({ uri, name: "O" + i, artist: "B", album: "Al", art: "", page: i, year: 2012, fromPast: true, momentId: o.moment ? 1 : undefined })),
     moments: o.moment ? [{ id: 1, label: "Moment one", chip: "M1", start: 1, end: 2, size: uris.length }] : [], carry: [], seen: ["b||o0"] };
 }
@@ -121,7 +121,7 @@ function followWith(note) { gets = 0; run("handoffFollow(" + JSON.stringify(note
   assert.equal(run("uriToIndices['" + uriOf(10) + "'][0]"), 3);
   assert.equal(run("sessionQueue.size"), 13); assert.equal(run("totalMatched"), 13);
   assert.equal(run("radioUser"), "bob"); assert.equal(run("radioActiveHow"), "moments"); assert.equal(run("radioActiveYear"), 2010);
-  assert.equal(run("radioTotal"), 99); assert.equal(run("radioContextLastUri"), uriOf(19));
+  assert.deepEqual(run("radioWeights"), [{ from: 1, to: 99, count: 99 }]); assert.equal(run("radioContextLastUri"), uriOf(19));
   assert.equal(run("radioRefilling"), false); assert.equal(run("radioExhausted"), false);
   // the carry keeps its moments linked
   fillSession(5, { momentEvery: 5 });
@@ -570,7 +570,7 @@ function followWith(note) { gets = 0; run("handoffFollow(" + JSON.stringify(note
   await connectHomeTick(); assert.equal(els.connectNowOn.hidden, true);
   // a radio started on a phone fills its first song, then tops up to 10 after it (not the usual refill)
   run("radioStop(); stopPolling()"); resetHandoff(); fillWants = [];
-  run("radioActive = false; radioStation = 'library'; radioHow = 'songs'; radioYear = 0; homeTotalCache = { user: 'amy', total: 500, at: Date.now() }");
+  run("radioActive = false; radioStation = 'library'; radioHow = 'songs'; radioYear = 0; libraryStatsCache = { user: 'amy', stats: { years: null, span: { oldest: 1, latest: 2e9 }, total: 500 }, at: Date.now() }");
   document.getElementById("usernameInput").value = "amy"; global.spotifyPrewarm = () => {};
   serverAnswer = { status: 200, json: { note: null, now: 1 } };
   await run("startRadio()"); await flush();
