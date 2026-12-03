@@ -73,6 +73,16 @@ function showLanding(on) {
   card.style.display = on ? "none" : "";
 }
 // The first-run steps: 1 username, 2 your Spotify app (not shown when this copy has a built-in Client ID), then Connect
+// The usernames at load: ListenBrainz (required) and Last.fm (optional, for Discover's station). A saved Last.fm name
+// pre-fills the ListenBrainz field (many people use the same name); it is saved as the ListenBrainz one only when used.
+function stmInitialUsers(get) {
+  const lastfm = get("lastfm_username") || "";
+  return { lb: get("lb_username") || lastfm, lastfm };
+}
+// Saves a username in both stores (sessionStorage for the Spotify round trip, localStorage for next time)
+function stmSaveUser(key, value) {
+  try { localStorage.setItem(key, value); sessionStorage.setItem(key, value); } catch {}
+}
 function landingState(user, id, builtIn) {
   const canConnect = !!user && (builtIn || !!id);
   return { user: user ? "done" : "active", app: builtIn ? "hidden" : id ? "done" : user ? "active" : "locked",
@@ -143,7 +153,7 @@ function spotifyChangeApp() {
 // Start radio needs a username, Spotify and no radio starting already
 function updateRadioButton() {
   const user = $("usernameInput").value.trim();
-  const ok = user && spotifyToken && LASTFM_API_KEY !== "YOUR_LASTFM_API_KEY" && currentPhase !== "working";
+  const ok = user && spotifyToken && currentPhase !== "working";
   $("radioBtn").disabled = !ok;
 }
 

@@ -164,8 +164,8 @@ function radioShouldRefill(s, lowWater) {
 
 // ===== Stations =====
 const RADIO_STATIONS = {
-  library: { blurb: "Your own scrobbles: songs or whole moments, any year or one", eyebrow: "Library radio", headline: "Your library, shuffled across every year.", title: "Library radio", button: "Start Library radio" },
-  discover: { blurb: "New music picked from Last.fm and your Spotify taste", eyebrow: "Discover radio", headline: "New music, picked from your taste.", title: "Discover radio", button: "Start Discover radio" },
+  library: { blurb: "Your own listens: songs or whole moments, any year or one", eyebrow: "Library radio", headline: "Your library, shuffled across every year.", title: "Library radio", button: "Start Library radio" },
+  discover: { blurb: "New music from artists like yours, and Last.fm's picks if you add your Last.fm name", eyebrow: "Discover radio", headline: "New music, picked from your taste.", title: "Discover radio", button: "Start Discover radio" },
   mix: { blurb: "Your past, with new music woven in", eyebrow: "Mix radio", headline: "Your past, with new music woven in.", title: "Mix radio", button: "Start Mix radio" }
 };
 
@@ -341,12 +341,9 @@ async function discoverLoadSeeds() {
   return seeds;
 }
 
-// Last.fm's personalized station, for the Last.fm username (optional: without one it is skipped, and the app says why once)
+// Last.fm's personalized station, for the Last.fm username (optional: without one it is skipped; the field says what it adds)
 async function discoverStationCandidates() {
-  if (!radioLastfmUser) {
-    if (!discoverWarnedNoLastfm) { discoverWarnedNoLastfm = true; showStatus(LB_MSG_NO_LASTFM, "warn"); }
-    return [];
-  }
+  if (!radioLastfmUser) return [];
   const list = discoverParseStation(await getLastFmStation(radioLastfmUser));
   return discoverShuffle(list).map(c => ({ artist: c.artist, track: c.track, source: "Last.fm pick" }));
 }
@@ -521,7 +518,7 @@ function endSessionUI() {
 function radioResetPools() {
   radioBuf = { past: [], new: [] }; radioMixCursor = 0;
   discoverPool = []; discoverSeeds = null; discoverSeedRound = 0; discoverSimilarCache = {}; discoverTopCache = {}; discoverUsedArtists = new Set();
-  discoverNeedsReconnect = false; discoverWarnedEmpty = false; discoverWarnedStats = false; discoverWarnedNoLastfm = false; radioPlayMapsCache = {};
+  discoverNeedsReconnect = false; discoverWarnedEmpty = false; discoverWarnedStats = false; radioPlayMapsCache = {};
 }
 
 async function startRadio() {
@@ -537,6 +534,7 @@ async function startRadio() {
   matchedUris = {}; allTrackCount = 0; uriToIndices = {}; totalMatched = 0;
   trackMeta = {}; radioSeen = new Set(); radioFailures = 0; radioRefilling = false; radioExhausted = false;
   radioCurrentUri = null; radioLastPos = 0; radioPaused = false; radioPendingReissue = false; radioUser = user; radioActive = true;
+  radioLastfmUser = String(($("lastfmInput") || {}).value || "").trim();
   radioCarry = []; radioStartedAt = 0;
   const sid = ++radioSession;
   try {
@@ -937,7 +935,7 @@ function radioSetStation(name) {
   const show = (id, on) => { if ($(id)) $(id).style.display = on ? "" : "none"; };
   const apply = () => {
     if ($("stationBlurb")) $("stationBlurb").textContent = s.blurb;
-    show("libraryOptions", name === "library"); show("mixBalance", name === "mix"); show("discoverNote", name === "discover");
+    show("libraryOptions", name === "library"); show("mixBalance", name === "mix"); show("discoverNote", name === "discover"); show("lastfmOpt", name !== "library");
   };
   const inner = $("stationPanelIn");
   if (changed && radioStationShown && inner && inner.classList) {
@@ -984,7 +982,7 @@ function radioSetYear(year) {
     sel.style.display = year ? "" : "none";
     if (year) { radioEnsureYearOption(sel, year); sel.value = String(year); }
   }
-  if ($("libraryWhenHelp")) $("libraryWhenHelp").textContent = year ? "Only scrobbles from " + year + "." : "Anywhere in your history, from your first scrobble to today.";
+  if ($("libraryWhenHelp")) $("libraryWhenHelp").textContent = year ? "Only listens from " + year + "." : "Anywhere in your history, from your first scrobble to today.";
   radioSyncHeadline();
 }
 // The years from the first scrobble to today, newest first (a year saved earlier stays in the list)

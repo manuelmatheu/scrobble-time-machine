@@ -118,6 +118,7 @@ button.spotify-badge:hover { border-color:var(--spotify-green); }
 .library-options { display:flex; flex-direction:column; gap:16px; }
 .station-panel .seg { background:var(--bg-secondary); }
 .lib-opt { display:flex; flex-direction:column; gap:6px; }
+.lib-opt .input-username { flex:0 0 auto; }  /* the Last.fm field by Discover / Mix: one line, not a 200px block */
 .lib-opt-label { font-size:12px; font-weight:700; letter-spacing:1.5px; text-transform:uppercase; color:var(--text-tertiary); }
 .lib-opt-help { font-size:13px; line-height:1.4; color:var(--text-tertiary); }
 .lib-when { display:flex; gap:8px; flex-wrap:wrap; }
@@ -152,6 +153,7 @@ button.spotify-badge:hover { border-color:var(--spotify-green); }
 .step-title { font-size:16px; font-weight:700; line-height:28px; color:var(--text-primary); }
 .landing-step.locked .step-title { color:var(--text-secondary); }
 .step-help { font-size:13px; line-height:1.4; color:var(--text-tertiary); }
+.step-help a { color:var(--lastfm-red-text); text-decoration:underline; text-underline-offset:2px; }
 .landing-input { flex:none; width:100%; min-height:48px; font-size:16px; }
 .landing .btn-radio { flex:none; width:100%; }
 /* Step 2: your own Spotify app (hidden when this copy has a built-in Client ID) */

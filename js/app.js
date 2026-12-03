@@ -19,9 +19,10 @@ document.addEventListener("DOMContentLoaded", () => {
   if (code) exchangeCodeForToken(code).then(connected).catch(() => { showStatus("Spotify auth failed", "error"); updateSpotifyUI(false); });
   else getSpotifyToken().then(t => { if (t) connected(t); else updateSpotifyUI(false); });
 
-  // Restore saved username from localStorage or sessionStorage
-  const savedUser = localStorage.getItem("lastfm_username") || sessionStorage.getItem("lastfm_username");
-  if (savedUser) $("usernameInput").value = savedUser;
+  // Restore the saved usernames (ListenBrainz; Last.fm, optional, for Discover's station)
+  const users = stmInitialUsers(k => { try { return sessionStorage.getItem(k) || localStorage.getItem(k); } catch { return null; } });
+  if (users.lb) $("usernameInput").value = users.lb;
+  $("lastfmInput").value = $("landingLastfm").value = users.lastfm;
   $("landingUser").value = $("usernameInput").value; landingSync();
   refreshHomeMeta();
   refreshLibraryYears();
@@ -39,8 +40,12 @@ document.addEventListener("DOMContentLoaded", () => {
     $("usernameInput").value = $("landingUser").value;
     landingSync();
     const user = $("landingUser").value.trim();
-    if (user) { try { localStorage.setItem("lastfm_username", user); sessionStorage.setItem("lastfm_username", user); } catch {} }
+    if (user) stmSaveUser("lb_username", user);
   });
+  // The optional Last.fm username: the landing's field and the one by Discover / Mix mirror each other
+  const saveLastfm = from => { const v = from.value.trim(); $("lastfmInput").value = $("landingLastfm").value = from.value; stmSaveUser("lastfm_username", v); };
+  $("landingLastfm").addEventListener("input", () => saveLastfm($("landingLastfm")));
+  $("lastfmInput").addEventListener("change", () => saveLastfm($("lastfmInput")));
   $("landingUser").addEventListener("keydown", e => { if (e.key === "Enter" && !$("landingConnectBtn").disabled) initiateSpotifyAuth(); });
   $("landingClientId").addEventListener("input", () => landingClientIdInput(false));
   $("landingClientId").addEventListener("blur", () => landingClientIdInput(true));
@@ -51,10 +56,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("usernameInput").addEventListener("input", updateRadioButton);
   $("usernameInput").addEventListener("change", () => {
     const user = $("usernameInput").value.trim();
-    if (user) {
-      localStorage.setItem("lastfm_username", user);
-      sessionStorage.setItem("lastfm_username", user);
-    }
+    if (user) stmSaveUser("lb_username", user);
     refreshHomeMeta();
     refreshLibraryYears();
   });

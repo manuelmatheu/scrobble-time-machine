@@ -43,9 +43,9 @@ async function initiateSpotifyAuth() {
   const v = rndStr(128), ch = b64url(await sha256(v));
   const user = $("usernameInput").value.trim();
   sessionStorage.setItem("spotify_code_verifier", v);
-  sessionStorage.setItem("lastfm_username", user);
+  sessionStorage.setItem("lb_username", user);
   // an installed app (PWA) can come back from Spotify in a new browsing context where sessionStorage is empty: keep a copy for the round trip
-  try { localStorage.setItem("spotify_code_verifier", v); localStorage.setItem("lastfm_username", user || localStorage.getItem("lastfm_username") || ""); } catch {}
+  try { localStorage.setItem("spotify_code_verifier", v); localStorage.setItem("lb_username", user || localStorage.getItem("lb_username") || ""); } catch {}
   // state: the return must carry what this browser sent, so a login another site starts cannot land here
   const state = rndStr(32);
   sessionStorage.setItem("spotify_auth_state", state);
@@ -76,7 +76,7 @@ async function exchangeCodeForToken(code) {
   localStorage.setItem("spotify_access_token", d.access_token);
   localStorage.setItem("spotify_refresh_token", d.refresh_token);
   localStorage.setItem("spotify_token_expires", Date.now() + d.expires_in * 1000);
-  const u = sessionStorage.getItem("lastfm_username") || localStorage.getItem("lastfm_username"); if (u) { $("usernameInput").value = u; refreshLibraryYears(); }
+  const u = sessionStorage.getItem("lb_username") || localStorage.getItem("lb_username"); if (u) { $("usernameInput").value = u; refreshLibraryYears(); }
   window.history.replaceState({}, document.title, window.location.pathname);
   return d.access_token;
 }

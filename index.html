@@ -99,22 +99,24 @@
     </div>
   </header>
   <div class="setup-banner" id="setupBanner"><strong><i class="ph ph-warning" aria-hidden="true"></i> Setup required</strong>
-    Open <code>js/config.js</code>: <code>LASTFM_API_KEY</code> needs a key (<a href="https://www.last.fm/api/account/create" target="_blank" rel="noopener">last.fm/api</a>), and a built-in
+    Open <code>js/config.js</code>: a built-in
     <code>SPOTIFY_CLIENT_ID</code> needs this site's domain in <code>KEYS_HOSTS</code> and <code id="currentUrl"></code> as a redirect URI on its Spotify app
     (or leave it empty, and each visitor uses their own). See the README's Setup section.</div>
 
   <div id="homeView">
     <section class="radio-card landing" id="landing" aria-label="Get started">
-      <span class="eyebrow">Last.fm &middot; Spotify</span>
+      <span class="eyebrow">ListenBrainz &middot; Spotify</span>
       <h2 class="home-headline">Your listening history, played back as a radio.</h2>
-      <p class="home-meta">Hear your own scrobbles again, song by song or as whole moments from any year.</p>
+      <p class="home-meta">Hear your own listening history again, song by song or as whole moments from any year.</p>
       <ol class="landing-steps">
         <li class="landing-step active" id="landingStepUser">
           <span class="step-badge" aria-hidden="true"><span class="step-num">1</span><i class="ph ph-check step-check"></i></span>
           <div class="step-body">
-            <label class="step-title" for="landingUser">Your Last.fm username</label>
-            <input type="text" class="input-username landing-input" id="landingUser" placeholder="Last.fm username" autocomplete="off" spellcheck="false">
-            <p class="step-help">We only read your public scrobbles. No Last.fm password.</p>
+            <label class="step-title" for="landingUser">Your ListenBrainz username</label>
+            <input type="text" class="input-username landing-input" id="landingUser" placeholder="ListenBrainz username" autocomplete="off" spellcheck="false">
+            <p class="step-help">Free. Import your Last.fm history once at listenbrainz.org; we only read your public listens. <a href="https://github.com/manuelmatheu/scrobble-time-machine#set-up-listenbrainz" target="_blank" rel="noopener noreferrer">How to set it up</a></p>
+            <label class="step-help" for="landingLastfm">Last.fm username (optional, for Discover's Last.fm picks)</label>
+            <input type="text" class="input-username landing-input" id="landingLastfm" placeholder="Last.fm username (optional)" autocomplete="off" spellcheck="false">
           </div>
         </li>
         <li class="landing-step locked" id="landingStepApp">
@@ -155,7 +157,7 @@
     <section class="radio-card" id="homeCard" style="display:none">
       <span class="eyebrow" id="radioEyebrow">Library radio</span>
       <h2 class="home-headline" id="homeHeadline">Your library, shuffled across every year.</h2>
-      <p class="home-meta" id="homeMeta">Enter your Last.fm username to start.</p>
+      <p class="home-meta" id="homeMeta">Enter your ListenBrainz username to start.</p>
       <div class="station-tabs" id="stationPicker" role="tablist" aria-label="Station">
         <span class="tab-ind" id="stationInd" aria-hidden="true"></span>
         <button class="tab active" role="tab" data-station="library" aria-selected="true" aria-controls="stationPanel" onclick="radioSetStation('library')"><i class="ph-fill ph-vinyl-record" aria-hidden="true"></i><span>Library</span></button>
@@ -195,7 +197,12 @@
             </div>
             <p class="lib-opt-help" id="mixBalanceHelp">One song from your past, then one new.</p>
           </div>
-          <p class="lib-opt-help" id="discoverNote" style="display:none">Nothing to set. Songs you have already played or saved are skipped.</p>
+          <p class="lib-opt-help" id="discoverNote" style="display:none">Songs you have already played or saved are skipped.</p>
+          <div class="lib-opt" id="lastfmOpt" style="display:none">
+            <label class="lib-opt-label" for="lastfmInput">Last.fm username (optional)</label>
+            <input type="text" class="input-username" id="lastfmInput" placeholder="Last.fm username" autocomplete="off" spellcheck="false">
+            <p class="lib-opt-help">Adds Last.fm's picks for you. Without it, new music comes from artists like the ones you play.</p>
+          </div>
         </div>
       </div>
       <div class="radio-playing" id="radioPlaying" style="display:none"><span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="radio-playing-text"><strong id="radioPlayingState">Playing now</strong> &middot; <span id="radioPlayingTrack"></span></span></div>
@@ -207,7 +214,7 @@
         <button type="button" class="connect-change connect-now-open" id="connectNowOpen" onclick="handoffOpen()" hidden>Open radio</button>
       </div>
       <div class="controls">
-        <input type="text" class="input-username" id="usernameInput" placeholder="Last.fm username" autocomplete="off" spellcheck="false" aria-label="Last.fm username">
+        <input type="text" class="input-username" id="usernameInput" placeholder="ListenBrainz username" autocomplete="off" spellcheck="false" aria-label="ListenBrainz username">
         <button class="btn btn-spotify btn-radio" id="spotifyConnectBtn" onclick="initiateSpotifyAuth()">Connect Spotify</button>
         <button class="btn btn-primary btn-radio" id="radioBackBtn" onclick="radioReopen()" style="display:none"><i class="ph ph-arrow-left" aria-hidden="true"></i> Back to radio</button>
         <div class="connect-anchor connect-home" id="connectHomeRow">
@@ -296,7 +303,7 @@
   <p class="connect-hint">Don't see a speaker? Play something on it once from the Spotify app, then Refresh.</p>
 </div>
 <div class="footer">
-  <div>Powered by <a href="https://www.last.fm/api" target="_blank">Last.fm API</a>
+  <div>Powered by <a href="https://listenbrainz.org" target="_blank">ListenBrainz</a>, Last.fm's station
   &amp; <a href="https://developer.spotify.com/" target="_blank">Spotify Web API</a> · Requires Spotify Premium</div>
   <div style="margin-top:6px">Built with ❤ by Manuel Matheu with <a href="https://claude.ai" target="_blank">Claude</a> by Anthropic · <a href="#" onclick="openChangelog(); return false;">v2.13</a></div>
 </div>

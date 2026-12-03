@@ -1,8 +1,6 @@
 // ═════════════════════════════════════════════════════════════════════════════
 // CONFIG
 // ═════════════════════════════════════════════════════════════════════════════
-// The Last.fm key is shared by everyone: it only names the app, and Last.fm returns whatever user is asked for.
-const LASTFM_API_KEY = "177b9e8ee70fe2325bfff606cfdaee23";
 // Spotify: every visitor brings their own app (Development Mode allows 5 users per app) and pastes its Client ID on the
 // first-run screen; it is kept in their browser (spotifyClientId(), spotify.js). A self-hosted copy may build one in here
 // instead, and the step goes away for its visitors.
@@ -20,7 +18,6 @@ const LB_VET_ARTIST_PAGES = 3;     // pages of 1000 top artists loaded for play 
 const LB_VET_RECORDING_PAGES = 3;  // pages of 1000 top songs loaded for play counts
 const LB_MSG_EMPTY = "Your ListenBrainz history is empty. If you just started an import from Last.fm, it can take a few hours.";
 const LB_MSG_STATS = "Your ListenBrainz stats aren't ready yet, so Discover can't skip songs you know.";
-const LB_MSG_NO_LASTFM = "Add your Last.fm username for Last.fm's picks.";
 const LB_MSG_UNREACHABLE = "ListenBrainz is not answering. Try again in a moment.";
 const lbMsgNoUser = name => "No ListenBrainz user called " + name + ". Check the name, or create an account at listenbrainz.org.";
 const SPOTIFY_REDIRECT_URI =window.location.origin + window.location.pathname;
@@ -50,10 +47,9 @@ let sessionQueue = new Set();
 let sessionPaused = false;
 
 const $ = id => document.getElementById(id);
-// No Last.fm key, or a built-in Client ID on a domain it is not registered for (see KEYS_HOSTS). No built-in ID is fine:
-// each visitor pastes their own.
-function stmSetupNeeded(host, lfmKey = LASTFM_API_KEY, clientId = SPOTIFY_CLIENT_ID) {
-  if (!lfmKey || lfmKey === "YOUR_LASTFM_API_KEY") return true;
+// A built-in Client ID on a domain it is not registered for (see KEYS_HOSTS). No built-in ID is fine: each visitor pastes
+// their own. (ListenBrainz needs no key.)
+function stmSetupNeeded(host, clientId = SPOTIFY_CLIENT_ID) {
   if (!clientId || clientId === "YOUR_SPOTIFY_CLIENT_ID") return false;
   return KEYS_HOSTS.length > 0 && KEYS_HOSTS.indexOf(host) < 0;
 }
@@ -115,7 +111,7 @@ const DISCOVER_SEEDS_PER_ROUND = 2;  // top artists expanded per pool refill
 let discoverPool = [];               // candidates waiting to be vetted: { artist, track, source }
 let discoverSeeds = null;            // names of your recent top artists (null = not loaded yet)
 let discoverSeedRound = 0, discoverSimilarCache = {}, discoverTopCache = {}, discoverUsedArtists = new Set();
-let discoverNeedsReconnect = false, discoverWarnedEmpty = false, discoverWarnedStats = false, discoverWarnedNoLastfm = false;
+let discoverNeedsReconnect = false, discoverWarnedEmpty = false, discoverWarnedStats = false;
 let radioLastfmUser = "";  // the optional Last.fm username: only Discover's Last.fm station uses it
 let radioInfoIdx = -1;          // index whose bio/plays panel is showing (or loading)
 let radioPlayMapsCache = {};  // radioPlayMaps(): your play counts from ListenBrainz stats (a promise per lowercased user)

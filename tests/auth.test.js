@@ -25,16 +25,23 @@ const ID = "3f9a1c0e7b2d4a6f8e1c5b7d9a0f2e4c", ID2 = "aaaabbbbccccddddeeeeffff00
   // 1. the public copy has no built-in Client ID: every visitor brings their own
   assert.equal(run("SPOTIFY_CLIENT_ID"), "");
 
-  // 2. setup banner: a placeholder Last.fm key always; a built-in Client ID only off the hosts it is registered for; none never
+  // 2. setup banner: a built-in Client ID only off the hosts it is registered for; none never (no Last.fm key any more)
   run("KEYS_HOSTS.length = 0; KEYS_HOSTS.push('stm-lastfm.vercel.app')");
-  assert.equal(run("stmSetupNeeded('stm-lastfm.vercel.app', 'key', '" + ID + "')"), false);
-  assert.equal(run("stmSetupNeeded('someone-else.vercel.app', 'key', '" + ID + "')"), true);  // a fork that kept a built-in ID
-  assert.equal(run("stmSetupNeeded('someone-else.vercel.app', 'key', '')"), false);            // visitors paste their own
-  assert.equal(run("stmSetupNeeded('someone-else.vercel.app', 'key', 'YOUR_SPOTIFY_CLIENT_ID')"), false);
-  assert.equal(run("stmSetupNeeded('x', 'YOUR_LASTFM_API_KEY', '')"), true);
+  assert.equal(run("stmSetupNeeded('stm-lastfm.vercel.app', '" + ID + "')"), false);
+  assert.equal(run("stmSetupNeeded('someone-else.vercel.app', '" + ID + "')"), true);  // a fork that kept a built-in ID
+  assert.equal(run("stmSetupNeeded('someone-else.vercel.app', '')"), false);            // visitors paste their own
+  assert.equal(run("stmSetupNeeded('someone-else.vercel.app', 'YOUR_SPOTIFY_CLIENT_ID')"), false);
   run("KEYS_HOSTS.length = 0");
-  assert.equal(run("stmSetupNeeded('anywhere.example', 'key', '" + ID + "')"), false);           // an empty list skips the host check
-  assert.equal(run("stmSetupNeeded('anywhere.example')"), false);                               // this copy: shared Last.fm key, no built-in ID
+  assert.equal(run("stmSetupNeeded('anywhere.example', '" + ID + "')"), false);           // an empty list skips the host check
+  assert.equal(run("stmSetupNeeded('anywhere.example')"), false);                        // this copy: no built-in ID
+  assert.equal(run("typeof LASTFM_API_KEY"), "undefined");
+
+  // 2b. the usernames: ListenBrainz (required) and Last.fm (optional, the station); a saved Last.fm name pre-fills ListenBrainz
+  const users = o => run("stmInitialUsers")(k => (k in o ? o[k] : null));
+  assert.deepEqual(users({ lastfm_username: "manu" }), { lb: "manu", lastfm: "manu" });
+  assert.deepEqual(users({ lastfm_username: "manu", lb_username: "lbname" }), { lb: "lbname", lastfm: "manu" });
+  assert.deepEqual(users({ lb_username: "lbname" }), { lb: "lbname", lastfm: "" });
+  assert.deepEqual(users({}), { lb: "", lastfm: "" });
 
   // 3. what counts as a Client ID: 32 hex characters, spaces around it ignored
   const valid = s => run("spotifyClientIdValid")(s);

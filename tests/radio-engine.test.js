@@ -407,7 +407,7 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   // 12c. Discover: vets candidates (played songs and saved songs are dropped), labels the source, mixes both sources
   const dReset = () => {
     reset(); played = []; statuses = [];
-    run("radioActiveStation = 'discover'; discoverPool = []; discoverSeeds = null; discoverSeedRound = 0; discoverSimilarCache = {}; discoverTopCache = {}; discoverUsedArtists = new Set(); discoverNeedsReconnect = false; discoverWarnedEmpty = false; discoverWarnedNoLastfm = false; radioLastfmUser = 'tester-lfm';");
+    run("radioActiveStation = 'discover'; discoverPool = []; discoverSeeds = null; discoverSeedRound = 0; discoverSimilarCache = {}; discoverTopCache = {}; discoverUsedArtists = new Set(); discoverNeedsReconnect = false; discoverWarnedEmpty = false; radioLastfmUser = 'tester-lfm';");
     global.radioSleep = async () => {};
     global.spotifySearch = async (token, artist, track) => ({ uri: uriFor(track), name: track, artists: [{ name: artist }], album: { images: [] } });
   };
@@ -462,14 +462,14 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   global.lbTopArtists = lbSeedsAndCounts;
   global.lbTopRecordings = async () => ({ recordings: [{ artist: "Played", track: "Heard", plays: 3 }], total: 1 });
 
-  // 12c3. no Last.fm username: the station is never asked, the similar artists still play, and the app says why once
+  // 12c3. no Last.fm username: the station is never asked and the similar artists still play
   dReset(); run("radioLastfmUser = ''"); stationUsers.length = 0;
   global.spGet = async path => path.startsWith("/me/library/contains") ? [false] : { items: [] };
   assert.equal(await run("radioFill(1)"), 1);
   assert.equal(run("trackMeta[0].name"), "Deep Cut");
   await run("radioFill(1)");
   assert.equal(stationUsers.length, 0);
-  assert.equal(statuses.filter(m => m === "Add your Last.fm username for Last.fm's picks.").length, 1);
+  assert.ok(!statuses.some(m => /Last\.fm/.test(m)), "an optional field is not an error: the hint sits by the field");
 
   // 12d. Discover without the user-top-read scope: the station still plays, and the app asks to reconnect
   dReset();
