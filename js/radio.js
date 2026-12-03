@@ -4,23 +4,41 @@
 
 // Random 1-based position in the user's scrobble history. With limit=1, Last.fm's
 // "page" parameter is an index into the scrobbles, so this is uniform over history.
-function radioPickPage(total, rand) {
-  return Math.floor((rand || Math.random)() * total) + 1;
+// Library sampling. ListenBrainz finds listens by time, not by position: a random time is picked, each year weighted by how
+// much was played in it, and the listens just before it are read. A weight row is { from, to, count } (unix seconds, inclusive).
+function radioPickTime(weights, rand) {
+  rand = rand || Math.random;
+  const sum = weights.reduce((a, w) => a + w.count, 0);
+  let x = rand() * sum, row = weights[weights.length - 1];
+  for (const w of weights) { if (x < w.count) { row = w; break; } x -= w.count; }
+  return row.from + Math.min(row.to - row.from, Math.floor(rand() * (row.to - row.from + 1)));
+}
+
+// The weight rows for a session: years (from ListenBrainz stats, or null when they are not computed) clipped to the span of
+// the history; one year keeps only its own row. Without stats the whole span (or the year inside it) is one row.
+function radioWeightsFor(years, year, span) {
+  const clip = (from, to, count) => {
+    const f = Math.max(from, span.oldest), t = Math.min(to, span.latest);
+    return f <= t ? [{ from: f, to: t, count }] : [];
+  };
+  if (!years) {
+    if (!year) return clip(span.oldest, span.latest, 1);
+    const yr = radioYearRange(year);
+    return clip(yr.from, yr.to, 1);
+  }
+  return [].concat(...years.filter(y => !year || y.year === year).map(y => clip(y.from, y.to, y.count)));
+}
+
+// One random listen among those inside range (all of them without a range), as a Library pick; null when none is inside
+function radioPickFromListens(listens, range, rand) {
+  const inside = (listens || []).filter(l => !range || (l.uts >= range.from && l.uts <= range.to));
+  if (!inside.length) return null;
+  const l = inside[Math.floor((rand || Math.random)() * inside.length)];
+  return { artist: l.artist, track: l.track, album: l.album, page: null, year: new Date(l.uts * 1000).getFullYear(), spotifyId: l.spotifyId || null };
 }
 
 function radioTrackKey(artist, track) {
   return (artist + "||" + track).toLowerCase();
-}
-
-// Turn Last.fm's track list (array, single object, or missing) into one scrobble
-function radioScrobbleFromTracks(list, page) {
-  const arr = Array.isArray(list) ? list : (list ? [list] : []);
-  const t = arr.find(x => x && !(x["@attr"] && x["@attr"].nowplaying));
-  if (!t || !t.name) return null;
-  const artist = (t.artist && (t.artist["#text"] || t.artist.name)) || "";
-  if (!artist) return null;
-  const uts = t.date && parseInt(t.date.uts, 10);
-  return { artist, track: t.name, album: (t.album && t.album["#text"]) || "", page, year: uts ? new Date(uts * 1000).getFullYear() : null };
 }
 
 // Last.fm bio summary (HTML) -> plain text plus the trailing "Read more on Last.fm" url
@@ -79,16 +97,12 @@ function radioYearRange(year) {
   return { from: Math.floor(new Date(year, 0, 1).getTime() / 1000), to: Math.floor(new Date(year + 1, 0, 1).getTime() / 1000) - 1 };
 }
 
-// A moment: the run of scrobbles around one point of a Last.fm page with no silence longer than gapS, oldest first,
-// at most max tracks. list is the page (newest first), at the index of the random point in it. null when nothing is usable.
+// A moment: the run of listens around one point with no silence longer than gapS, oldest first, at most max tracks.
+// list is listens (newest first), at the index of the random point in it. null when nothing is usable.
 function radioMomentFromTracks(list, at, gapS, max) {
-  const arr = Array.isArray(list) ? list : (list ? [list] : []);
   const items = [];
-  arr.forEach((t, i) => {
-    if (!t || (t["@attr"] && t["@attr"].nowplaying) || !t.name || !t.date || !t.date.uts) return;
-    const artist = (t.artist && (t.artist["#text"] || t.artist.name)) || "";
-    const uts = parseInt(t.date.uts, 10);
-    if (artist && uts) items.push({ i, artist, track: t.name, album: (t.album && t.album["#text"]) || "", uts });
+  (Array.isArray(list) ? list : []).forEach((t, i) => {
+    if (t && t.artist && t.track && t.uts) items.push({ i, artist: t.artist, track: t.track, album: t.album || "", uts: t.uts, spotifyId: t.spotifyId || null });
   });
   if (!items.length) return null;
   items.sort((a, b) => a.uts - b.uts || b.i - a.i);
@@ -98,7 +112,7 @@ function radioMomentFromTracks(list, at, gapS, max) {
   while (s > 0 && items[s].uts - items[s - 1].uts <= gapS) s--;
   while (e < items.length - 1 && items[e + 1].uts - items[e].uts <= gapS) e++;
   if (e - s + 1 > max) { s = Math.max(s, Math.min(p, e - max + 1)); e = s + max - 1; }  // too long: start at the point
-  const run = items.slice(s, e + 1).map(x => ({ artist: x.artist, track: x.track, album: x.album, uts: x.uts }));
+  const run = items.slice(s, e + 1).map(x => ({ artist: x.artist, track: x.track, album: x.album, uts: x.uts, spotifyId: x.spotifyId }));
   return { tracks: run, start: run[0].uts, end: run[run.length - 1].uts };
 }
 
@@ -1319,7 +1333,7 @@ async function saveMomentPlaylist() {
 
 // ===== node test exports (no-op in browsers) =====
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { radioVolumeIcon, radioPickPage, radioTrackKey, radioScrobbleFromTracks, radioParseBio, radioPlaysText, radioStatsHtml, radioArtistFromInfo, radioTrackPlaysFromInfo, radioYearRange, radioMomentFromTracks, radioMomentLabel, radioMomentChip, radioMomentMeta, radioHomeHeadline, radioSessionTitle, radioLibraryYears, radioChipText, radioRateLimitText, radioRemaining, radioUrisFrom, radioShouldRefill, radioSeamDue, radioCoverUrl, radioTransportRequest, radioQueueRowHtml, radioArtistPhotoFromSpotify, radioArtistId, discoverParseStation, discoverParseSimilarArtists, discoverParseTopTracks, discoverInterleave, discoverShuffle, discoverVerdict, discoverStatsHtml, mixKindAt, radioRemoteLeft };
+  module.exports = { radioVolumeIcon, radioPickTime, radioWeightsFor, radioPickFromListens, radioTrackKey, radioParseBio, radioPlaysText, radioStatsHtml, radioArtistFromInfo, radioTrackPlaysFromInfo, radioYearRange, radioMomentFromTracks, radioMomentLabel, radioMomentChip, radioMomentMeta, radioHomeHeadline, radioSessionTitle, radioLibraryYears, radioChipText, radioRateLimitText, radioRemaining, radioUrisFrom, radioShouldRefill, radioSeamDue, radioCoverUrl, radioTransportRequest, radioQueueRowHtml, radioArtistPhotoFromSpotify, radioArtistId, discoverParseStation, discoverParseSimilarArtists, discoverParseTopTracks, discoverInterleave, discoverShuffle, discoverVerdict, discoverStatsHtml, mixKindAt, radioRemoteLeft };
 }
 
 // A resized window changes how many Up next rows fit (wide layout)
