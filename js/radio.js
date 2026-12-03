@@ -476,7 +476,9 @@ async function radioFill(want) {
       if (radioSeen.has(key)) continue;
       radioSeen.add(key);
       if (spotifyBlockedFor() > 0) { showStatus(spotifyLimitMessage(), "error"); return added; }
-      const hit = await spotifySearch(token, p.artist, p.track);
+      let hit = p.spotifyId ? await spotifyTrackById(token, p.spotifyId, p.artist, p.track) : null;
+      if (sid !== radioSession) return added;
+      if (!hit && !(p.spotifyId && spotifyBlockedFor() > 0)) hit = await spotifySearch(token, p.artist, p.track);
       if (sid !== radioSession) return added;
       if (!hit && spotifyBlockedFor() > 0) { showStatus(spotifyLimitMessage(), "error"); return added; }
       if (hit && p.source && await discoverIsSaved(hit.uri)) continue;  // saved songs are not new to you

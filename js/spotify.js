@@ -227,6 +227,30 @@ async function spotifySearch(token, artist, track) {
   return res.item;
 }
 
+// A listen ListenBrainz recorded from Spotify carries the track's ID: one exact lookup instead of a search (no mismatch).
+// Same cache key and the same 429 handling as spotifySearch; null when Spotify has no such track or the call failed.
+async function spotifyTrackById(token, id, artist, track, retries) {
+  const ck = (artist + "||" + track).toLowerCase();
+  if (ck in searchCache) return searchCache[ck];
+  if (spotifyBlockedFor() > 0) return null;
+  if (retries === undefined) retries = 2;
+  try {
+    const r = await fetch("https://api.spotify.com/v1/tracks/" + encodeURIComponent(id), { headers: { Authorization: "Bearer " + token } });
+    if (r.status === 429) {
+      const w = parseInt(r.headers.get("Retry-After") || "5"), secs = isNaN(w) ? 5 : w;
+      if (secs <= 5 && retries > 0) { await new Promise(x => setTimeout(x, secs * 1000)); return spotifyTrackById(token, id, artist, track, retries - 1); }
+      spotifyBlockedUntil = Date.now() + secs * 1000;
+      lastSearchError = "Rate limited (429)";
+      return null;
+    }
+    if (!r.ok) return null;
+    const t = await r.json();
+    if (!t || !t.uri) return null;
+    searchCache[ck] = t;
+    return t;
+  } catch (e) { return null; }
+}
+
 async function transferPlayback(token, deviceId) {
   await fetch("https://api.spotify.com/v1/me/player", {
     method: "PUT",

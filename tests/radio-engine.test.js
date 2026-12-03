@@ -13,6 +13,7 @@ load("spotify.js");
 load("ui.js");
 load("player.js");
 const realSpotifySearch = global.spotifySearch;  // the real one, before the tests stub it
+const realSpotifyTrackById = global.spotifyTrackById;
 const realSpotifyPlay = global.spotifyPlay;
 const realShowStatus = global.showStatus;
 
@@ -584,6 +585,32 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   assert.equal(await run("radioFill(2)"), 2);
   assert.equal(run("radioExhausted"), false);
   assert.ok(!statuses.some(m => /No more new tracks/.test(m)));
+
+  // 12o. a listen recorded from Spotify plays by its Spotify ID (a lookup, no search); a failed lookup falls back to a search
+  reset(); const byId = [], searched = []; let idN = 0;
+  global.lbListens = async () => ({ listens: [{ artist: "Artist", track: "Song " + idN, album: "", uts: 1500000000, spotifyId: "id" + (idN++) }], oldest: 1, latest: 2e9 });
+  global.spotifyTrackById = async (token, id, artist, track) => { byId.push(id); return id === "id0" ? { uri: "spotify:track:abc", name: track, album: { images: [] } } : null; };
+  global.spotifySearch = async (token, artist, track) => { searched.push(track); return { uri: uriFor(track), name: track, album: { images: [] } }; };
+  assert.equal(await run("radioFill(1)"), 1);
+  assert.equal(run("matchedUris[0]"), "spotify:track:abc");
+  assert.deepEqual(byId, ["id0"]); assert.deepEqual(searched, []);
+  run("radioCarry = []");
+  assert.equal(await run("radioFill(1)"), 1);
+  assert.equal(byId.length, 2); assert.equal(searched.length, 1, "the lookup failed: one search instead");
+  global.spotifySearch = defaultSearch;
+
+  // 12p. the real ID lookup: one GET /v1/tracks/ID, cached under the song's names; Spotify not knowing the ID gives null
+  {
+    const keepFetch = global.fetch; const urls = [];
+    global.fetch = async url => { urls.push(url); return url.endsWith("/good") ? { ok: true, status: 200, json: async () => ({ uri: "spotify:track:good", name: "G" }) } : { ok: false, status: 404, json: async () => ({}) }; };
+    run("searchCache = {}; spotifyBlockedUntil = 0;");
+    assert.equal((await realSpotifyTrackById("t", "good", "A", "G")).uri, "spotify:track:good");
+    assert.equal((await realSpotifyTrackById("t", "good", "a", "g")).uri, "spotify:track:good", "cached under the lowercased names");
+    assert.deepEqual(urls, ["https://api.spotify.com/v1/tracks/good"]);
+    assert.equal(await realSpotifyTrackById("t", "gone", "B", "H"), null);
+    assert.equal(run("'b||h' in searchCache"), false, "a miss is not cached: the search fallback decides");
+    global.fetch = keepFetch; run("searchCache = {};");
+  }
 
   // 13. disconnecting Spotify tears the session down
   let resets = 0;
