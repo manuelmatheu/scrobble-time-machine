@@ -407,19 +407,25 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   // 12c. Discover: vets candidates (played songs and saved songs are dropped), labels the source, mixes both sources
   const dReset = () => {
     reset(); played = []; statuses = [];
-    run("radioActiveStation = 'discover'; discoverPool = []; discoverSeeds = null; discoverSeedRound = 0; discoverSimilarCache = {}; discoverTopCache = {}; discoverUsedArtists = new Set(); discoverNeedsReconnect = false; discoverWarnedEmpty = false;");
+    run("radioActiveStation = 'discover'; discoverPool = []; discoverSeeds = null; discoverSeedRound = 0; discoverSimilarCache = {}; discoverTopCache = {}; discoverUsedArtists = new Set(); discoverNeedsReconnect = false; discoverWarnedEmpty = false; discoverWarnedNoLastfm = false; radioLastfmUser = 'tester-lfm';");
     global.radioSleep = async () => {};
     global.spotifySearch = async (token, artist, track) => ({ uri: uriFor(track), name: track, artists: [{ name: artist }], album: { images: [] } });
   };
   const plays = { "Newcomer": [0, 0], "Regular": [40, 0], "Played": [9, 3], "Saver": [2, 0] };  // artist plays, song plays
   // your play counts come from ListenBrainz stats: complete lists, so an artist or song that is not in them was never played
-  global.lbTopArtists = async () => ({ artists: Object.keys(plays).filter(a => plays[a][0]).map(a => ({ name: a, mbid: null, plays: plays[a][0] })), total: 3 });
+  // the seeds are your top artists of the month (range "month"); the play counts are the all-time lists
+  const vetArtists = () => ({ artists: Object.keys(plays).filter(a => plays[a][0]).map(a => ({ name: a, mbid: null, plays: plays[a][0] })), total: 3 });
+  const lbSeedsAndCounts = async (u, range) => range === "month" ? { artists: [{ name: "Seed Band", mbid: "seed", plays: 5 }], total: 1 } : vetArtists();
+  global.lbTopArtists = lbSeedsAndCounts;
   global.lbTopRecordings = async () => ({ recordings: [{ artist: "Played", track: "Heard", plays: 3 }], total: 1 });
-  global.getLastFmStation = async () => ({ playlist: [
+  const stationUsers = [];
+  global.getLastFmStation = async u => (stationUsers.push(u), { playlist: [
     { name: "Fresh", artists: [{ name: "Newcomer" }] }, { name: "Heard", artists: [{ name: "Played" }] },
     { name: "Kept", artists: [{ name: "Saver" }] }, { name: "NewSong", artists: [{ name: "Regular" }] }, { name: "", artists: [] }] });
-  global.getLastFmSimilarArtists = async () => ({ similarartists: { artist: [{ name: "Sim One" }] } });
-  global.getLastFmArtistTopTracks = async () => ({ toptracks: { track: [{ name: "Deep Cut" }] } });
+  const similarAsked = [];
+  global.lbSimilarArtists = async mbid => { similarAsked.push(mbid); return [{ name: "Sim One", mbid: "sim1" }, { name: "No Id", mbid: null }]; };
+  global.lbArtistTopRecordings = async mbid => mbid === "sim1" ? ["Deep Cut"] : [];
+  global.mbArtistMbid = async name => "mb-" + name;
   const spCalls = [];
   global.spGet = async path => {
     spCalls.push(path);
@@ -438,32 +444,49 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   assert.equal(metaOf("NewSong").kind, "new-song");
   assert.equal(metaOf("NewSong").artistPlays, 40);
   assert.equal(metaOf("Deep Cut").source, "Similar to Seed Band");
-  assert.ok(spCalls.some(c => c.startsWith("/me/top/artists?limit=5&time_range=short_term")));
+  assert.ok(!spCalls.some(c => c.startsWith("/me/top/artists")), "ListenBrainz seeds come first");
+  assert.deepEqual(similarAsked, ["seed"]);
+  assert.ok(stationUsers.length && stationUsers.every(u => u === "tester-lfm"), "the station is asked for the Last.fm username");
   assert.equal(run("radioSeen.has('played||heard')"), true);  // a vetted-out song is never retried
 
   // 12c2. stats not computed yet (204): Discover keeps going without skipping known songs, and says so once
   dReset();
   global.lbTopArtists = async () => null; global.lbTopRecordings = async () => null;
   global.spGet = async path => path.startsWith("/me/library/contains") ? [false] : { items: [{ name: "Seed Band" }] };
+  similarAsked.length = 0;
   assert.ok(await run("radioFill(2)") > 0);
   await run("radioFill(2)");
   assert.equal(statuses.filter(m => m === "Your ListenBrainz stats aren't ready yet, so Discover can't skip songs you know.").length, 1);
   assert.ok([0, 1].every(i => run("trackMeta[" + i + "].kind") === "unknown"));
-  global.lbTopArtists = async () => ({ artists: Object.keys(plays).filter(a => plays[a][0]).map(a => ({ name: a, mbid: null, plays: plays[a][0] })), total: 3 });
+  assert.deepEqual(similarAsked, ["mb-Seed Band"], "no ListenBrainz seeds: Spotify's top artists, found on MusicBrainz");
+  global.lbTopArtists = lbSeedsAndCounts;
   global.lbTopRecordings = async () => ({ recordings: [{ artist: "Played", track: "Heard", plays: 3 }], total: 1 });
+
+  // 12c3. no Last.fm username: the station is never asked, the similar artists still play, and the app says why once
+  dReset(); run("radioLastfmUser = ''"); stationUsers.length = 0;
+  global.spGet = async path => path.startsWith("/me/library/contains") ? [false] : { items: [] };
+  assert.equal(await run("radioFill(1)"), 1);
+  assert.equal(run("trackMeta[0].name"), "Deep Cut");
+  await run("radioFill(1)");
+  assert.equal(stationUsers.length, 0);
+  assert.equal(statuses.filter(m => m === "Add your Last.fm username for Last.fm's picks.").length, 1);
 
   // 12d. Discover without the user-top-read scope: the station still plays, and the app asks to reconnect
   dReset();
+  global.lbTopArtists = async () => null;  // no ListenBrainz seeds (and no stats)
   global.spGet = async path => { if (path.startsWith("/me/top/artists")) throw Object.assign(new Error("Spotify 403"), { status: 403 }); if (path.startsWith("/me/library/contains")) return [false]; return {}; };
   assert.equal(await run("radioFill(2)"), 2);
+  global.lbTopArtists = lbSeedsAndCounts;
   assert.equal(run("discoverNeedsReconnect"), true);
   assert.ok([0, 1].every(i => run("trackMeta[" + i + "].source") === "Last.fm pick"));
 
   // 12e. Discover with both sources failing gives up after a few rounds instead of looping
   dReset();
   global.getLastFmStation = async () => { throw new Error("down"); };
+  const keepSimilar = global.lbSimilarArtists; global.lbSimilarArtists = async () => { throw new Error("down"); };
   global.spGet = async () => ({ items: [] });
   assert.equal(await run("radioFill(5)"), 0);
+  global.lbSimilarArtists = keepSimilar;
   assert.ok(run("radioFailures") > 0);
   assert.equal(run("radioExhausted"), false);
 

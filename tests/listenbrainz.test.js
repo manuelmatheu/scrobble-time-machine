@@ -77,6 +77,13 @@ const raw = (over, info) => Object.assign({ listened_at: 1500000000, track_metad
   assert.deepEqual(await lbArtistTopRecordings("r1"), ["Karma Police", "Creep"]);
   assert.equal(asked[0], "https://api.listenbrainz.org/1/popularity/top-recordings-for-artist/r1");
 
+  // mbArtistMbid: the best MusicBrainz match; calls are spaced a second apart
+  reset(); answers.push({ status: 200, body: { artists: [{ id: "a74b", name: "Radiohead" }] } }, { status: 200, body: { artists: [] } });
+  assert.equal(await mbArtistMbid('Radio"head'), "a74b");
+  assert.equal(asked[0], "https://musicbrainz.org/ws/2/artist?query=artist%3A%22Radiohead%22&fmt=json&limit=1");
+  assert.equal(await mbArtistMbid("Nobody"), null);
+  assert.equal(slept.length, 1, "the second lookup waited");
+
   // lbFetch: errors carry the status; a 429 sets the cooldown and the next call waits it out first
   reset(); answers.push({ status: 404, body: { error: "Cannot find user" } });
   await assert.rejects(lbListenCount("nobody"), e => e.status === 404 && e.message === "no such user");

@@ -190,16 +190,6 @@ function discoverParseStation(data) {
   }
   return out;
 }
-// artist.getsimilar JSON -> artist names (Last.fm sends one object instead of an array for a single result)
-function discoverParseSimilarArtists(d) {
-  const a = d && d.similarartists && d.similarartists.artist;
-  return (Array.isArray(a) ? a : a ? [a] : []).map(x => x && x.name).filter(n => typeof n === "string" && n);
-}
-// artist.gettoptracks JSON -> track names
-function discoverParseTopTracks(d) {
-  const t = d && d.toptracks && d.toptracks.track;
-  return (Array.isArray(t) ? t : t ? [t] : []).map(x => x && x.name).filter(n => typeof n === "string" && n);
-}
 // Take `ratio` items of a for every item of b, then whatever is left
 function discoverInterleave(a, b, ratio) {
   const out = [], r = Math.max(1, ratio || 1), x = a.slice(), y = b.slice();
@@ -324,42 +314,61 @@ async function radioLibraryStats(user) {
 // and artists similar to your top artists of the last month (a random song from each one's top 10). Every candidate
 // is vetted before it costs a Spotify search: songs you have played are dropped, and so are songs you saved.
 
-// Your top artists of the last month (the seeds). Needs the user-top-read scope: without it the station still works.
+// The seeds: your top artists of the month on ListenBrainz (with their MusicBrainz ids), else of all time, else Spotify's top
+// artists (user-top-read) looked up on MusicBrainz. Without any, the Last.fm station still works.
 async function discoverLoadSeeds() {
   if (discoverSeeds) return discoverSeeds;
-  try {
-    const d = await spGet("/me/top/artists?limit=5&time_range=short_term");
-    discoverSeeds = ((d && d.items) || []).map(a => a && a.name).filter(Boolean);
-  } catch (e) {
-    discoverSeeds = [];
-    if (e && e.status === 403) discoverNeedsReconnect = true;
+  const fromLb = async range => {
+    try {
+      const d = await lbTopArtists(radioUser, range, 5, 0);
+      return d ? d.artists.filter(a => a.mbid).map(a => ({ name: a.name, mbid: a.mbid })) : [];
+    } catch { return []; }
+  };
+  let seeds = await fromLb("month");
+  if (!seeds.length) seeds = await fromLb("all_time");
+  if (!seeds.length) {
+    try {
+      const d = await spGet("/me/top/artists?limit=5&time_range=short_term");
+      for (const name of ((d && d.items) || []).map(a => a && a.name).filter(Boolean)) {
+        const mbid = await mbArtistMbid(name).catch(() => null);
+        if (mbid) seeds.push({ name, mbid });
+      }
+    } catch (e) {
+      if (e && e.status === 403) discoverNeedsReconnect = true;
+    }
   }
-  return discoverSeeds;
+  discoverSeeds = seeds;
+  return seeds;
 }
 
-async function discoverStationCandidates(user) {
-  const list = discoverParseStation(await getLastFmStation(user));
+// Last.fm's personalized station, for the Last.fm username (optional: without one it is skipped, and the app says why once)
+async function discoverStationCandidates() {
+  if (!radioLastfmUser) {
+    if (!discoverWarnedNoLastfm) { discoverWarnedNoLastfm = true; showStatus(LB_MSG_NO_LASTFM, "warn"); }
+    return [];
+  }
+  const list = discoverParseStation(await getLastFmStation(radioLastfmUser));
   return discoverShuffle(list).map(c => ({ artist: c.artist, track: c.track, source: "Last.fm pick" }));
 }
 
-// A few artists similar to the next top artists in rotation, each with one random top-10 song
+// A few artists similar to the next seeds in rotation (ListenBrainz), each with one random song of its top 10
 async function discoverSimilarCandidates() {
   const seeds = await discoverLoadSeeds();
   if (!seeds.length) return [];
   const out = [];
   for (let k = 0; k < DISCOVER_SEEDS_PER_ROUND; k++) {
     const seed = seeds[discoverSeedRound++ % seeds.length];
-    if (!discoverSimilarCache[seed]) {
-      try { discoverSimilarCache[seed] = discoverParseSimilarArtists(await getLastFmSimilarArtists(seed, 15)); } catch { continue; }  // a failure is not cached
+    if (!discoverSimilarCache[seed.mbid]) {
+      try { discoverSimilarCache[seed.mbid] = (await lbSimilarArtists(seed.mbid)).filter(a => a.mbid).slice(0, 15); } catch { continue; }  // a failure is not cached
     }
-    const fresh = discoverShuffle(discoverSimilarCache[seed].filter(n => !discoverUsedArtists.has(n.toLowerCase()))).slice(0, 3);
-    await Promise.all(fresh.map(async name => {
-      discoverUsedArtists.add(name.toLowerCase());
-      if (!discoverTopCache[name]) {
-        try { discoverTopCache[name] = discoverParseTopTracks(await getLastFmArtistTopTracks(name, 10)); } catch { return; }
+    const fresh = discoverShuffle(discoverSimilarCache[seed.mbid].filter(a => !discoverUsedArtists.has(a.name.toLowerCase()))).slice(0, 3);
+    await Promise.all(fresh.map(async a => {
+      discoverUsedArtists.add(a.name.toLowerCase());
+      if (!discoverTopCache[a.mbid]) {
+        try { discoverTopCache[a.mbid] = (await lbArtistTopRecordings(a.mbid)).slice(0, 10); } catch { return; }
       }
-      const options = discoverTopCache[name].filter(t => !radioSeen.has(radioTrackKey(name, t)));
-      if (options.length) out.push({ artist: name, track: options[Math.floor(Math.random() * options.length)], source: "Similar to " + seed });
+      const options = discoverTopCache[a.mbid].filter(t => !radioSeen.has(radioTrackKey(a.name, t)));
+      if (options.length) out.push({ artist: a.name, track: options[Math.floor(Math.random() * options.length)], source: "Similar to " + seed.name });
     }));
   }
   return out;
@@ -372,7 +381,7 @@ async function discoverRefillPool(user, sid) {
   const station = st.status === "fulfilled" ? st.value : [];
   const similar = sim.status === "fulfilled" ? sim.value : [];
   discoverPool.push(...discoverInterleave(station, similar, 2));
-  return { failed: st.status === "rejected" && !similar.length };
+  return { failed: (st.status === "rejected" || !radioLastfmUser) && !similar.length };
 }
 
 // Your plays of the artist and of the song, and whether it is worth queueing. null = drop it.
@@ -512,7 +521,7 @@ function endSessionUI() {
 function radioResetPools() {
   radioBuf = { past: [], new: [] }; radioMixCursor = 0;
   discoverPool = []; discoverSeeds = null; discoverSeedRound = 0; discoverSimilarCache = {}; discoverTopCache = {}; discoverUsedArtists = new Set();
-  discoverNeedsReconnect = false; discoverWarnedEmpty = false; discoverWarnedStats = false; radioPlayMapsCache = {};
+  discoverNeedsReconnect = false; discoverWarnedEmpty = false; discoverWarnedStats = false; discoverWarnedNoLastfm = false; radioPlayMapsCache = {};
 }
 
 async function startRadio() {
@@ -1385,7 +1394,7 @@ async function saveMomentPlaylist() {
 
 // ===== node test exports (no-op in browsers) =====
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { radioVolumeIcon, radioPickTime, radioWeightsFor, radioPickFromListens, radioTrackKey, radioFirstYear, radioNameKey, radioPlaysText, radioStatsHtml, radioYearRange, radioMomentFromTracks, radioMomentLabel, radioMomentChip, radioMomentMeta, radioHomeHeadline, radioSessionTitle, radioLibraryYears, radioChipText, radioRateLimitText, radioRemaining, radioUrisFrom, radioShouldRefill, radioSeamDue, radioCoverUrl, radioTransportRequest, radioQueueRowHtml, radioArtistPhotoFromSpotify, radioArtistId, discoverParseStation, discoverParseSimilarArtists, discoverParseTopTracks, discoverInterleave, discoverShuffle, discoverVerdict, discoverStatsHtml, mixKindAt, radioRemoteLeft };
+  module.exports = { radioVolumeIcon, radioPickTime, radioWeightsFor, radioPickFromListens, radioTrackKey, radioFirstYear, radioNameKey, radioPlaysText, radioStatsHtml, radioYearRange, radioMomentFromTracks, radioMomentLabel, radioMomentChip, radioMomentMeta, radioHomeHeadline, radioSessionTitle, radioLibraryYears, radioChipText, radioRateLimitText, radioRemaining, radioUrisFrom, radioShouldRefill, radioSeamDue, radioCoverUrl, radioTransportRequest, radioQueueRowHtml, radioArtistPhotoFromSpotify, radioArtistId, discoverParseStation, discoverInterleave, discoverShuffle, discoverVerdict, discoverStatsHtml, mixKindAt, radioRemoteLeft };
 }
 
 // A resized window changes how many Up next rows fit (wide layout)

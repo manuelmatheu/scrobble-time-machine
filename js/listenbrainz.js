@@ -105,6 +105,19 @@ async function lbArtistTopRecordings(mbid) {
   return (Array.isArray(d) ? d : []).map(x => x && x.recording_name).filter(Boolean);
 }
 
+// MusicBrainz: an artist's id from its name (the best match), for seeds that come from Spotify. MusicBrainz asks for one
+// request a second, so calls are spaced out.
+let mbLastAt = 0;
+async function mbArtistMbid(name) {
+  const wait = mbLastAt + 1100 - Date.now();
+  if (wait > 0) await lbSleep(wait);
+  mbLastAt = Date.now();
+  const r = await fetch("https://musicbrainz.org/ws/2/artist?" + new URLSearchParams({ query: 'artist:"' + name.replace(/"/g, "") + '"', fmt: "json", limit: "1" }));
+  if (!r.ok) return null;
+  const d = await r.json();
+  return (d && d.artists && d.artists[0] && d.artists[0].id) || null;
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { lbNormalizeListens, lbSpotifyIdFrom };
 }
