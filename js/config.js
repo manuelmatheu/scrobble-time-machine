@@ -10,7 +10,15 @@ const SPOTIFY_CLIENT_ID = "";
 // With a built-in Client ID: the domains it is registered for (its redirect URIs), or [] to skip the check. On any other
 // domain the page shows "Setup required" instead of sending people to someone else's Spotify app.
 const KEYS_HOSTS = [];
-const SPOTIFY_REDIRECT_URI = window.location.origin + window.location.pathname;
+// ListenBrainz: the listening history (free, public reads, no key). Every request goes from the browser (CORS is open).
+const LB_API = "https://api.listenbrainz.org/1";
+const LB_LABS_API = "https://labs.api.listenbrainz.org";
+const LB_SIMILAR_ALGO = "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30";
+const LB_MAX_WAIT_MS = 10000;      // a rate-limit window this short is waited out instead of failing
+const LB_SONG_WINDOW = 25;         // listens read before a random time; one of them is picked (spreads picks out of silences)
+const LB_VET_ARTIST_PAGES = 3;     // pages of 1000 top artists loaded for play counts
+const LB_VET_RECORDING_PAGES = 3;  // pages of 1000 top songs loaded for play counts
+const SPOTIFY_REDIRECT_URI =window.location.origin + window.location.pathname;
 const SPOTIFY_SCOPES = "user-modify-playback-state user-read-playback-state user-read-currently-playing playlist-modify-private playlist-modify-public streaming user-library-modify user-library-read user-top-read";
 const SEARCH_DELAY = 500; // ms between search calls
 const POLL_INTERVAL = 5000; // ms between now-playing polls
