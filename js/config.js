@@ -19,6 +19,7 @@ const LB_SONG_WINDOW = 25;         // listens read before a random time; one of 
 const LB_VET_ARTIST_PAGES = 3;     // pages of 1000 top artists loaded for play counts
 const LB_VET_RECORDING_PAGES = 3;  // pages of 1000 top songs loaded for play counts
 const LB_MSG_EMPTY = "Your ListenBrainz history is empty. If you just started an import from Last.fm, it can take a few hours.";
+const LB_MSG_STATS = "Your ListenBrainz stats aren't ready yet, so Discover can't skip songs you know.";
 const LB_MSG_UNREACHABLE = "ListenBrainz is not answering. Try again in a moment.";
 const lbMsgNoUser = name => "No ListenBrainz user called " + name + ". Check the name, or create an account at listenbrainz.org.";
 const SPOTIFY_REDIRECT_URI =window.location.origin + window.location.pathname;
@@ -113,9 +114,9 @@ const DISCOVER_SEEDS_PER_ROUND = 2;  // top artists expanded per pool refill
 let discoverPool = [];               // candidates waiting to be vetted: { artist, track, source }
 let discoverSeeds = null;            // names of your recent top artists (null = not loaded yet)
 let discoverSeedRound = 0, discoverSimilarCache = {}, discoverTopCache = {}, discoverUsedArtists = new Set();
-let discoverNeedsReconnect = false, discoverWarnedEmpty = false;
+let discoverNeedsReconnect = false, discoverWarnedEmpty = false, discoverWarnedStats = false;
 let radioInfoIdx = -1;          // index whose bio/plays panel is showing (or loading)
-let radioArtistCache = {}, radioTrackCache = {};  // Last.fm getInfo results (promises), by artist / artist||track
+let radioPlayMapsCache = {};  // radioPlayMaps(): your play counts from ListenBrainz stats (a promise per lowercased user)
 // Library options: how it plays ("songs" = random scrobbles, "moments" = stretches of consecutive scrobbles, in order)
 // and when (0 = every year, else one year). radioHow / radioYear are the home card's picks; the active ones belong to the session.
 let radioHow = "songs", radioActiveHow = "songs";

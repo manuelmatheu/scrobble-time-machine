@@ -41,18 +41,7 @@ function radioTrackKey(artist, track) {
   return (artist + "||" + track).toLowerCase();
 }
 
-// Last.fm bio summary (HTML) -> plain text plus the trailing "Read more on Last.fm" url
-function radioParseBio(html) {
-  if (!html) return { text: "", url: "" };
-  let url = "";
-  let s = String(html).replace(/<a\s[^>]*href="([^"]*)"[^>]*>\s*Read more on Last\.fm\s*<\/a>/i, (m, href) => { url = /^https?:\/\//i.test(href) ? href : ""; return " "; });
-  s = s.replace(/<br\s*\/?>|<\/p>/gi, " ").replace(/<[^>]*>/g, "")
-    .replace(/&nbsp;/g, " ").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
-    .replace(/\s+/g, " ").trim();
-  if (s.length > 600) { const cut = s.slice(0, 600); s = cut.slice(0, cut.lastIndexOf(" ")) + "..."; }
-  return { text: s, url };
-}
-
+// "1 time", "62 times"
 function radioPlaysText(n) {
   return n.toLocaleString("en-US") + (n === 1 ? " time" : " times");
 }
@@ -66,18 +55,15 @@ function radioStatsHtml(artist, artistPlays, track, trackPlays, esc) {
   return s + ".";
 }
 
-// Last.fm getInfo responses carry userplaycount as a string
-function radioArtistFromInfo(d) {
-  const a = d && d.artist;
-  const raw = a && a.stats ? a.stats.userplaycount : undefined;
-  const plays = raw === undefined ? NaN : parseInt(raw, 10);
-  return { bioHtml: (a && a.bio && a.bio.summary) || "", plays: isNaN(plays) ? null : plays };
+// A name as play counts are keyed: case, extra spaces, a leading "the" and remaster / version tags do not count
+// ("The Beatles" = "beatles", "Song - 2011 Remaster" = "song"), so a song played often is recognised from any source
+function radioNameKey(s) {
+  return String(s || "").toLowerCase().replace(/\s+/g, " ").trim()
+    .replace(/ - [^-]*\b(remaster(ed)?|version|mono|stereo)\b[^-]*$/, "")
+    .replace(/ [(\[][^)\]]*\bremaster(ed)?\b[^)\]]*[)\]]$/, "")
+    .trim().replace(/^the /, "");
 }
-function radioTrackPlaysFromInfo(d) {
-  const t = d && d.track;
-  const n = t && t.userplaycount !== undefined ? parseInt(t.userplaycount, 10) : NaN;
-  return isNaN(n) ? null : n;
-}
+
 
 // How long until Spotify lets searches through again, as words ("30 seconds", "2 minutes", "2 hours")
 function radioRateLimitText(ms) {
@@ -391,6 +377,8 @@ async function discoverRefillPool(user, sid) {
 
 // Your plays of the artist and of the song, and whether it is worth queueing. null = drop it.
 async function discoverVet(user, c) {
+  const maps = await radioPlayMaps(user).catch(() => null);
+  if (maps && !maps.ready && !discoverWarnedStats) { discoverWarnedStats = true; showStatus(LB_MSG_STATS, "warn"); }
   const [artistInfo, trackPlays] = await Promise.all([radioArtistInfoP(user, c.artist), radioTrackPlaysP(user, c.artist, c.track)]);
   const artistPlays = artistInfo ? artistInfo.plays : null;
   const kind = discoverVerdict(artistPlays, trackPlays);
@@ -524,7 +512,7 @@ function endSessionUI() {
 function radioResetPools() {
   radioBuf = { past: [], new: [] }; radioMixCursor = 0;
   discoverPool = []; discoverSeeds = null; discoverSeedRound = 0; discoverSimilarCache = {}; discoverTopCache = {}; discoverUsedArtists = new Set();
-  discoverNeedsReconnect = false; discoverWarnedEmpty = false;
+  discoverNeedsReconnect = false; discoverWarnedEmpty = false; discoverWarnedStats = false; radioPlayMapsCache = {};
 }
 
 async function startRadio() {
@@ -1075,31 +1063,59 @@ function radioInfoSource(idx) {
   return radioActive && m && m.lfmArtist ? { artist: m.lfmArtist, track: m.lfmTrack } : null;
 }
 
-// Cached Last.fm lookups (promises, so concurrent calls share one request); the info panel and Discover use the same caches
-function radioArtistInfoP(user, artist) {
-  const k = user.toLowerCase() + "|" + artist.toLowerCase();
-  if (!(k in radioArtistCache)) radioArtistCache[k] = getLastFmArtistInfo(user, artist).then(radioArtistFromInfo, () => null);
-  return radioArtistCache[k];
+// Your play counts, from ListenBrainz's all-time stats: the top artists and songs (up to LB_VET_*_PAGES pages of 1000),
+// keyed by radioNameKey. Loaded once per user and radio (a promise, shared by the info panel and Discover; a failed load is
+// not kept). complete: the list holds every artist / song, so one missing from it was never played. ready: false while the
+// stats are not computed (204).
+function radioPlayMaps(user) {
+  const k = user.toLowerCase();
+  if (!radioPlayMapsCache[k]) {
+    const p = radioLoadPlayMaps(user);
+    radioPlayMapsCache[k] = p;
+    p.catch(() => { if (radioPlayMapsCache[k] === p) delete radioPlayMapsCache[k]; });
+  }
+  return radioPlayMapsCache[k];
 }
-function radioTrackPlaysP(user, artist, track) {
-  const k = user.toLowerCase() + "|" + radioTrackKey(artist, track);
-  if (!(k in radioTrackCache)) radioTrackCache[k] = getLastFmTrackInfo(user, artist, track).then(radioTrackPlaysFromInfo, () => null);
-  return radioTrackCache[k];
+async function radioLoadPlayMaps(user) {
+  const load = async (fetchPage, pages, rowsOf, keyOf) => {
+    const map = new Map(); let done = 0, total = 0;
+    for (let page = 0; page < pages; page++) {
+      const d = await fetchPage(user, "all_time", 1000, page * 1000);
+      if (!d) return { map, complete: false, ready: false };
+      const rows = rowsOf(d);
+      total = d.total;
+      rows.forEach(x => { const key = keyOf(x); map.set(key, (map.get(key) || 0) + x.plays); });
+      done += rows.length;
+      if (done >= total || !rows.length) break;
+    }
+    return { map, complete: done >= total, ready: true };
+  };
+  const [a, t] = await Promise.all([
+    load(lbTopArtists, LB_VET_ARTIST_PAGES, d => d.artists, x => radioNameKey(x.name)),
+    load(lbTopRecordings, LB_VET_RECORDING_PAGES, d => d.recordings, x => radioNameKey(x.artist) + "||" + radioNameKey(x.track))]);
+  return { artists: a.map, tracks: t.map, artistsComplete: a.complete, tracksComplete: t.complete, ready: a.ready && t.ready };
+}
+// { plays } for an artist (null plays when unknown), or null when the stats could not be loaded
+async function radioArtistInfoP(user, artist) {
+  try {
+    const m = await radioPlayMaps(user), k = radioNameKey(artist);
+    return { plays: m.artists.has(k) ? m.artists.get(k) : (m.artistsComplete ? 0 : null) };
+  } catch { return null; }
+}
+// Your plays of one song, or null when unknown
+async function radioTrackPlaysP(user, artist, track) {
+  try {
+    const m = await radioPlayMaps(user), k = radioNameKey(artist) + "||" + radioNameKey(track);
+    return m.tracks.has(k) ? m.tracks.get(k) : (m.tracksComplete ? 0 : null);
+  } catch { return null; }
 }
 
-// Bio + your play counts for the track at idx. Cached per artist and per track (as promises, so
-// concurrent calls share one request); a failed lookup is never cached and never throws.
+// Your play counts for the artist and the song at idx; never throws
 async function radioInfoFor(idx) {
   const src = radioInfoSource(idx);
   if (!src) return null;
-  const user = radioUser;
-  const uKey = user.toLowerCase();
-  const aKey = uKey + "|" + src.artist.toLowerCase(), tKey = uKey + "|" + radioTrackKey(src.artist, src.track);
-  const [artist, trackPlays] = await Promise.all([radioArtistInfoP(user, src.artist), radioTrackPlaysP(user, src.artist, src.track)]);
-  if (!artist) delete radioArtistCache[aKey];
-  if (trackPlays === null) delete radioTrackCache[tKey];
-  const bio = artist ? radioParseBio(artist.bioHtml) : { text: "", url: "" };
-  return { artist: src.artist, track: src.track, bioText: bio.text, bioUrl: bio.url, plays: artist ? artist.plays : null, trackPlays };
+  const [artist, trackPlays] = await Promise.all([radioArtistInfoP(radioUser, src.artist), radioTrackPlaysP(radioUser, src.artist, src.track)]);
+  return { artist: src.artist, track: src.track, plays: artist ? artist.plays : null, trackPlays };
 }
 
 function radioHideInfo() {
@@ -1112,16 +1128,7 @@ function radioRenderInfo(info, meta) {
     || radioStatsHtml(info.artist, info.plays, info.track, info.trackPlays, escHtml);
   $("radioStats").innerHTML = stats;
   $("radioStats").style.display = stats ? "" : "none";
-  const hasBio = !!info.bioText;
-  $("radioBio").style.display = hasBio ? "" : "none";
-  if (hasBio) {
-    $("radioBioName").textContent = info.artist;
-    $("radioBioText").textContent = info.bioText;
-    const link = $("radioBioLink");
-    link.style.display = info.bioUrl ? "" : "none";
-    if (info.bioUrl) link.href = info.bioUrl;
-  }
-  $("radioInfo").style.display = (stats || hasBio) ? "" : "none";
+  $("radioInfo").style.display = stats ? "" : "none";
 }
 
 // ===== Artist photo (Spotify) =====
@@ -1378,7 +1385,7 @@ async function saveMomentPlaylist() {
 
 // ===== node test exports (no-op in browsers) =====
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { radioVolumeIcon, radioPickTime, radioWeightsFor, radioPickFromListens, radioTrackKey, radioFirstYear, radioParseBio, radioPlaysText, radioStatsHtml, radioArtistFromInfo, radioTrackPlaysFromInfo, radioYearRange, radioMomentFromTracks, radioMomentLabel, radioMomentChip, radioMomentMeta, radioHomeHeadline, radioSessionTitle, radioLibraryYears, radioChipText, radioRateLimitText, radioRemaining, radioUrisFrom, radioShouldRefill, radioSeamDue, radioCoverUrl, radioTransportRequest, radioQueueRowHtml, radioArtistPhotoFromSpotify, radioArtistId, discoverParseStation, discoverParseSimilarArtists, discoverParseTopTracks, discoverInterleave, discoverShuffle, discoverVerdict, discoverStatsHtml, mixKindAt, radioRemoteLeft };
+  module.exports = { radioVolumeIcon, radioPickTime, radioWeightsFor, radioPickFromListens, radioTrackKey, radioFirstYear, radioNameKey, radioPlaysText, radioStatsHtml, radioYearRange, radioMomentFromTracks, radioMomentLabel, radioMomentChip, radioMomentMeta, radioHomeHeadline, radioSessionTitle, radioLibraryYears, radioChipText, radioRateLimitText, radioRemaining, radioUrisFrom, radioShouldRefill, radioSeamDue, radioCoverUrl, radioTransportRequest, radioQueueRowHtml, radioArtistPhotoFromSpotify, radioArtistId, discoverParseStation, discoverParseSimilarArtists, discoverParseTopTracks, discoverInterleave, discoverShuffle, discoverVerdict, discoverStatsHtml, mixKindAt, radioRemoteLeft };
 }
 
 // A resized window changes how many Up next rows fit (wide layout)

@@ -18,7 +18,7 @@ const realSpotifyPlay = global.spotifyPlay;
 const realShowStatus = global.showStatus;
 
 function reset() {
-  run("radioCarry = []; matchedUris = {}; allTrackCount = 0; uriToIndices = {}; totalMatched = 0; trackMeta = {}; sessionQueue = new Set(); radioSeen = new Set(); radioWeights = [{ from: 1400000000, to: 1600000000, count: 1000 }]; radioFailures = 0; radioUser = 'tester'; radioActive = true; radioExhausted = false; radioRefilling = false; radioPaused = false; radioPendingReissue = false; sdkReady = false; lastSearchError = null; radioArtistCache = {}; radioTrackCache = {}; radioBuf = { past: [], new: [] }; radioMixCursor = 0;");
+  run("radioCarry = []; matchedUris = {}; allTrackCount = 0; uriToIndices = {}; totalMatched = 0; trackMeta = {}; sessionQueue = new Set(); radioSeen = new Set(); radioWeights = [{ from: 1400000000, to: 1600000000, count: 1000 }]; radioFailures = 0; radioUser = 'tester'; radioActive = true; radioExhausted = false; radioRefilling = false; radioPaused = false; radioPendingReissue = false; sdkReady = false; lastSearchError = null; radioPlayMapsCache = {}; discoverWarnedStats = false; radioBuf = { past: [], new: [] }; radioMixCursor = 0;");
 }
 const song = (n, uts) => ({ listens: [{ artist: "Artist", track: "Song " + n, album: "", uts: uts || 1500000000, spotifyId: null }], oldest: 1, latest: 2e9 });
 const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
@@ -412,8 +412,9 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
     global.spotifySearch = async (token, artist, track) => ({ uri: uriFor(track), name: track, artists: [{ name: artist }], album: { images: [] } });
   };
   const plays = { "Newcomer": [0, 0], "Regular": [40, 0], "Played": [9, 3], "Saver": [2, 0] };  // artist plays, song plays
-  global.getLastFmArtistInfo = async (u, a) => ({ artist: { bio: { summary: "" }, stats: { userplaycount: String((plays[a] || [0, 0])[0]) } } });
-  global.getLastFmTrackInfo = async (u, a) => ({ track: { userplaycount: String((plays[a] || [0, 0])[1]) } });
+  // your play counts come from ListenBrainz stats: complete lists, so an artist or song that is not in them was never played
+  global.lbTopArtists = async () => ({ artists: Object.keys(plays).filter(a => plays[a][0]).map(a => ({ name: a, mbid: null, plays: plays[a][0] })), total: 3 });
+  global.lbTopRecordings = async () => ({ recordings: [{ artist: "Played", track: "Heard", plays: 3 }], total: 1 });
   global.getLastFmStation = async () => ({ playlist: [
     { name: "Fresh", artists: [{ name: "Newcomer" }] }, { name: "Heard", artists: [{ name: "Played" }] },
     { name: "Kept", artists: [{ name: "Saver" }] }, { name: "NewSong", artists: [{ name: "Regular" }] }, { name: "", artists: [] }] });
@@ -439,6 +440,17 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   assert.equal(metaOf("Deep Cut").source, "Similar to Seed Band");
   assert.ok(spCalls.some(c => c.startsWith("/me/top/artists?limit=5&time_range=short_term")));
   assert.equal(run("radioSeen.has('played||heard')"), true);  // a vetted-out song is never retried
+
+  // 12c2. stats not computed yet (204): Discover keeps going without skipping known songs, and says so once
+  dReset();
+  global.lbTopArtists = async () => null; global.lbTopRecordings = async () => null;
+  global.spGet = async path => path.startsWith("/me/library/contains") ? [false] : { items: [{ name: "Seed Band" }] };
+  assert.ok(await run("radioFill(2)") > 0);
+  await run("radioFill(2)");
+  assert.equal(statuses.filter(m => m === "Your ListenBrainz stats aren't ready yet, so Discover can't skip songs you know.").length, 1);
+  assert.ok([0, 1].every(i => run("trackMeta[" + i + "].kind") === "unknown"));
+  global.lbTopArtists = async () => ({ artists: Object.keys(plays).filter(a => plays[a][0]).map(a => ({ name: a, mbid: null, plays: plays[a][0] })), total: 3 });
+  global.lbTopRecordings = async () => ({ recordings: [{ artist: "Played", track: "Heard", plays: 3 }], total: 1 });
 
   // 12d. Discover without the user-top-read scope: the station still plays, and the app asks to reconnect
   dReset();
@@ -477,8 +489,8 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
     global.lbListens = async () => ({ listens: [{ artist: "Artist", track: "Old " + (sn++), album: "", uts: 1400000000, spotifyId: null }], oldest: 1, latest: 2e9 });
     global.getLastFmStation = async () => ({ playlist: Array.from({ length: 6 }, () => ({ name: "Fresh " + (fn++), artists: [{ name: "Newcomer" }] })) });
     global.spGet = async path => path.startsWith("/me/library/contains") ? [false] : { items: [] };
-    global.getLastFmArtistInfo = async () => ({ artist: { bio: { summary: "" }, stats: { userplaycount: "0" } } });
-    global.getLastFmTrackInfo = async () => ({ track: { userplaycount: "0" } });
+    global.lbTopArtists = async () => ({ artists: [], total: 0 });
+    global.lbTopRecordings = async () => ({ recordings: [], total: 0 });
   };
   const origin = i => run("trackMeta[" + i + "]").source ? "new" : "past";
   mReset("balanced");
@@ -621,30 +633,31 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   run("disconnectSpotify()");
   assert.equal(resets, 1);
 
-  // 14. radioInfoFor composes bio + your play counts from Last.fm getInfo, using the scrobble's own names
+  // 14. radioInfoFor: your play counts for the artist and the song, from ListenBrainz stats, using the listen's own names
   reset();
   run("trackMeta = { 0: { lfmArtist: 'Arcade Fire', lfmTrack: 'Ready To Start' }, 1: { lfmArtist: 'Arcade Fire', lfmTrack: 'Wake Up' }, 2: { lfmArtist: 'Broken', lfmTrack: 'Song' } };");
-  let artistCalls = 0, trackCalls = 0, failArtist = false;
-  global.getLastFmArtistInfo = async (user, artist) => {
-    artistCalls++;
-    if (failArtist) throw new Error("down");
-    return { artist: { bio: { summary: 'Indie band. <a href="https://l.fm/x">Read more on Last.fm</a>' }, stats: { userplaycount: "62" } } };
-  };
-  global.getLastFmTrackInfo = async (user, artist, track) => { trackCalls++; return { track: { userplaycount: track === "Ready To Start" ? "1" : "9" } }; };
-  assert.deepEqual(await run("radioInfoFor(0)"), { artist: "Arcade Fire", track: "Ready To Start", bioText: "Indie band.", bioUrl: "https://l.fm/x", plays: 62, trackPlays: 1 });
+  let artistCalls = 0, trackCalls = 0, failStats = false, artistTotal = 1;
+  global.lbTopArtists = async () => { artistCalls++; if (failStats) throw new Error("down"); return { artists: [{ name: "Arcade Fire", mbid: null, plays: 62 }], total: artistTotal }; };
+  global.lbTopRecordings = async () => { trackCalls++; return { recordings: [{ artist: "Arcade Fire", track: "Ready To Start", plays: 1 }, { artist: "Arcade Fire", track: "Wake Up", plays: 9 }], total: 2 }; };
+  assert.deepEqual(await run("radioInfoFor(0)"), { artist: "Arcade Fire", track: "Ready To Start", plays: 62, trackPlays: 1 });
   assert.equal(artistCalls, 1); assert.equal(trackCalls, 1);
 
-  // 15. results are cached per artist and per track
+  // 15. the stats are loaded once per user, not per artist or song
   await run("radioInfoFor(0)");
-  assert.equal(artistCalls, 1); assert.equal(trackCalls, 1);
   const second = await run("radioInfoFor(1)");
   assert.equal(second.trackPlays, 9);
-  assert.equal(artistCalls, 1); assert.equal(trackCalls, 2);
+  assert.equal(artistCalls, 1); assert.equal(trackCalls, 1);
+  // an artist or song missing from a complete list was never played; from an incomplete list it is unknown
+  assert.deepEqual(await run("radioInfoFor(2)"), { artist: "Broken", track: "Song", plays: 0, trackPlays: 0 });
+  run("radioPlayMapsCache = {}"); artistTotal = 5000;
+  global.lbTopArtists = async (u, range, count, offset) => { artistCalls++; return { artists: offset ? [] : [{ name: "Arcade Fire", mbid: null, plays: 62 }], total: artistTotal }; };
+  assert.equal((await run("radioInfoFor(2)")).plays, null);
 
-  // 16. a failing Last.fm call never throws, leaves those fields empty, and is retried next time
-  failArtist = true;
+  // 16. a failing stats call never throws, leaves the counts empty, and is retried next time
+  run("radioPlayMapsCache = {}"); failStats = true;
+  global.lbTopArtists = async () => { artistCalls++; throw new Error("down"); };
   const failed = await run("radioInfoFor(2)");
-  assert.equal(failed.bioText, ""); assert.equal(failed.plays, null); assert.equal(failed.trackPlays, 9);
+  assert.equal(failed.plays, null); assert.equal(failed.trackPlays, null);
   const callsAfterFail = artistCalls;
   await run("radioInfoFor(2)");
   assert.equal(artistCalls, callsAfterFail + 1);

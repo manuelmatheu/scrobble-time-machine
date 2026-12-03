@@ -107,20 +107,14 @@ assert.equal(r.radioTransportRequest("bogus", false), null);
 // radioVolumeIcon: off, minimum, normal, loud
 assert.deepEqual([0, 1, 33, 34, 66, 67, 100].map(r.radioVolumeIcon), ["ph-speaker-x", "ph-speaker-none", "ph-speaker-none", "ph-speaker-low", "ph-speaker-low", "ph-speaker-high", "ph-speaker-high"]);
 
-// radioParseBio: Last.fm bio summary (HTML) -> plain text + "Read more" url
-const readMore = '<a href="https://www.last.fm/music/Arcade+Fire">Read more on Last.fm</a>';
-assert.deepEqual(r.radioParseBio("Arcade Fire is an indie rock band &amp; more. " + readMore), { text: "Arcade Fire is an indie rock band & more.", url: "https://www.last.fm/music/Arcade+Fire" });
-assert.deepEqual(r.radioParseBio(""), { text: "", url: "" });
-assert.deepEqual(r.radioParseBio(undefined), { text: "", url: "" });
-assert.deepEqual(r.radioParseBio(readMore), { text: "", url: "https://www.last.fm/music/Arcade+Fire" });
-// only http(s) urls are accepted for the Read more link
-assert.deepEqual(r.radioParseBio('Text <a href="javascript:alert(1)">Read more on Last.fm</a>'), { text: "Text", url: "" });
-// inline links keep their words; other tags are stripped; entities decoded; whitespace collapsed
-assert.equal(r.radioParseBio('Founded by <a href="https://x">Win Butler</a> in 2001.').text, "Founded by Win Butler in 2001.");
-assert.equal(r.radioParseBio("Hello <b>world</b>&nbsp;it&#39;s  &quot;ok&quot;\n\nfine<br>next").text, "Hello world it's \"ok\" fine next");
-// long bios are cut at a word boundary with an ellipsis
-const longText = r.radioParseBio(("word ".repeat(200)).trim()).text;
-assert.ok(longText.length <= 603 && longText.endsWith("..."));
+// radioNameKey: names from different sources compare equal (case, spaces, "the", remaster tags)
+assert.equal(r.radioNameKey("The Beatles "), r.radioNameKey("beatles"));
+assert.equal(r.radioNameKey("Song - 2011 Remaster"), r.radioNameKey("song"));
+assert.equal(r.radioNameKey("Song (Remastered 2009)"), "song");
+assert.equal(r.radioNameKey("Hey  Jude"), "hey jude");
+assert.equal(r.radioNameKey("Song - Mono Version"), "song");
+assert.notEqual(r.radioNameKey("Theme"), r.radioNameKey("me"));
+assert.equal(r.radioNameKey(undefined), "");
 
 // radioPlaysText / radioStatsHtml
 assert.equal(r.radioPlaysText(1), "1 time");
@@ -131,15 +125,6 @@ assert.equal(r.radioStatsHtml("Arcade Fire", 62, "Ready To Start", 1), "You've l
 assert.equal(r.radioStatsHtml("Arcade Fire", 62, "Ready To Start", null), "You've listened to <strong>Arcade Fire</strong> 62 times.");
 assert.equal(r.radioStatsHtml("Arcade Fire", null, "Ready To Start", 1), "");
 assert.equal(r.radioStatsHtml("A<b>", 2, "T", 1, s => s.replace(/</g, "&lt;")), "You've listened to <strong>A&lt;b></strong> 2 times and <strong>T</strong> 1 time.");
-
-// radioArtistFromInfo / radioTrackPlaysFromInfo: Last.fm getInfo responses (userplaycount is a string)
-assert.deepEqual(r.radioArtistFromInfo({ artist: { bio: { summary: "S" }, stats: { userplaycount: "62" } } }), { bioHtml: "S", plays: 62 });
-assert.deepEqual(r.radioArtistFromInfo({ artist: { stats: { userplaycount: "0" } } }), { bioHtml: "", plays: 0 });
-assert.deepEqual(r.radioArtistFromInfo({ artist: {} }), { bioHtml: "", plays: null });
-assert.deepEqual(r.radioArtistFromInfo(null), { bioHtml: "", plays: null });
-assert.equal(r.radioTrackPlaysFromInfo({ track: { userplaycount: "1" } }), 1);
-assert.equal(r.radioTrackPlaysFromInfo({ track: {} }), null);
-assert.equal(r.radioTrackPlaysFromInfo(undefined), null);
 
 // radioYearRange: a calendar year in local time, as unix seconds; 0 means every year
 assert.equal(r.radioYearRange(0), null);
