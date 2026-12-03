@@ -36,7 +36,7 @@ function handoffBuildNote() {
   return {
     v: 1, sessionId: handoffSessionId, driverId: handoffMe, beatAt: Date.now(), released: false,
     radio: { username: radioUser, station: radioActiveStation, how: radioActiveHow, year: radioActiveYear, range: radioRange,
-      balance: radioActiveBalance, total: radioTotal, momentSeq: radioMomentSeq, contextLastUri: radioContextLastUri },
+      balance: radioActiveBalance, weights: radioWeights, momentSeq: radioMomentSeq, contextLastUri: radioContextLastUri },
     songs, moments: Object.values(moments), carry, seen: Array.from(radioSeen).slice(-HANDOFF_SEEN_MAX)
   };
 }
@@ -76,7 +76,7 @@ function handoffApplyNote(note) {
   radioSeen = new Set(note.seen || []);
   radioUser = r.username || ""; radioActiveStation = r.station || "library"; radioActiveHow = r.how || "songs";
   radioActiveYear = r.year || 0; radioRange = r.range || null; radioActiveBalance = r.balance || "balanced";
-  radioTotal = r.total || 0; radioMomentSeq = r.momentSeq || 0; radioContextLastUri = r.contextLastUri || null;
+  radioWeights = Array.isArray(r.weights) ? r.weights : []; radioMomentSeq = r.momentSeq || 0; radioContextLastUri = r.contextLastUri || null;
   handoffSessionId = note.sessionId;
 }
 

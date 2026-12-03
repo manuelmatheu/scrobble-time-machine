@@ -266,11 +266,23 @@ function radioCoverUrl(hit, size) {
 // =============================================================================
 function radioSleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
-// Fire RADIO_CONCURRENCY single-scrobble requests in parallel
+// One Library pick: the listens just before a random time, one of them at random. When none is inside the range (the time
+// fell before the year's first listen), the listens just after it.
+async function radioReadSong(user) {
+  if (!radioWeights.length) throw new Error("No listens to pick from");
+  const t = radioPickTime(radioWeights);
+  const before = await lbListens(user, { maxTs: t, count: LB_SONG_WINDOW });
+  const pick = radioPickFromListens(before.listens, radioRange);
+  if (pick) return pick;
+  const after = await lbListens(user, { minTs: t, count: LB_SONG_WINDOW });
+  return radioPickFromListens(after.listens, radioRange);
+}
+
+// Fire RADIO_CONCURRENCY reads in parallel
 async function radioCollectBatch(user) {
-  const pages = [];
-  for (let k = 0; k < RADIO_CONCURRENCY; k++) pages.push(radioPickPage(radioTotal));
-  const settled = await Promise.allSettled(pages.map(p => getLastFmScrobbleAt(user, p, radioRange).then(list => radioScrobbleFromTracks(list, p))));
+  const reads = [];
+  for (let k = 0; k < RADIO_CONCURRENCY; k++) reads.push(radioReadSong(user));
+  const settled = await Promise.allSettled(reads);
   const picks = []; let failed = 0;
   for (const s of settled) {
     if (s.status === "rejected") failed++;
@@ -279,18 +291,46 @@ async function radioCollectBatch(user) {
   return { picks, failed, total: settled.length };
 }
 
-// Library in Moments: one random point of the history (or of the year), and the scrobbles around it in the order you
+// Library in Moments: one random time of the history (or of the year), and the listens around it in the order you
 // played them. Every pick carries its moment, so the view can say when it was and save it as a playlist.
 async function momentCollectBatch(user) {
-  const pos = radioPickPage(radioTotal);
-  const page = Math.ceil(pos / MOMENT_FETCH), at = (pos - 1) % MOMENT_FETCH;
-  let rt;
-  try { rt = await getLastFmScrobbles(user, page, MOMENT_FETCH, radioRange); } catch { return { picks: [], failed: 1, total: 1 }; }
-  const m = radioMomentFromTracks(rt && rt.track, at, MOMENT_GAP_S, MOMENT_MAX);
+  if (!radioWeights.length) return { picks: [], failed: 1, total: 1 };
+  const t = radioPickTime(radioWeights);
+  const [before, after] = await Promise.allSettled([
+    lbListens(user, { maxTs: t, count: MOMENT_FETCH }),
+    lbListens(user, { minTs: t, count: MOMENT_FETCH / 2 })]);
+  if (before.status === "rejected" && after.status === "rejected") return { picks: [], failed: 1, total: 1 };
+  const got = [].concat(after.status === "fulfilled" ? after.value.listens : [], before.status === "fulfilled" ? before.value.listens : []);
+  const seen = new Set(), list = [];
+  got.filter(l => !radioRange || (l.uts >= radioRange.from && l.uts <= radioRange.to)).sort((a, b) => b.uts - a.uts).forEach(l => {
+    const k = l.uts + "|" + l.artist + "|" + l.track;
+    if (!seen.has(k)) { seen.add(k); list.push(l); }
+  });
+  let at = 0, best = Infinity;
+  list.forEach((l, i) => { const d = Math.abs(l.uts - t); if (d < best) { best = d; at = i; } });
+  const m = radioMomentFromTracks(list, at, MOMENT_GAP_S, MOMENT_MAX);
   if (!m) return { picks: [], failed: 0, total: 1 };
   const moment = { id: ++radioMomentSeq, label: radioMomentLabel(m.start), chip: radioMomentChip(m.start), start: m.start, end: m.end, size: m.tracks.length };
   const year = new Date(m.start * 1000).getFullYear();
-  return { picks: m.tracks.map(t => ({ artist: t.artist, track: t.track, album: t.album, page: null, year, moment })), failed: 0, total: 1 };
+  return { picks: m.tracks.map(t => ({ artist: t.artist, track: t.track, album: t.album, page: null, year, moment, spotifyId: t.spotifyId })), failed: 0, total: 1 };
+}
+
+// The user's history at a glance: its span, the total and the listens per year (null when the stats are not computed, or
+// when they know far fewer listens than the history has: computed before an import finished). Cached for the home card
+// and startRadio. Errors carry the words to show.
+async function radioLibraryStats(user) {
+  const c = libraryStatsCache;
+  if (c.stats && c.user === user.toLowerCase() && Date.now() - c.at < HOME_TOTAL_FRESH_MS) return c.stats;
+  let span, total, years;
+  try {
+    [span, total, years] = await Promise.all([lbListens(user, { count: 1 }), lbListenCount(user), lbYearCounts(user).catch(() => null)]);
+  } catch (e) {
+    throw new Error(e && e.status === 404 ? lbMsgNoUser(user) : LB_MSG_UNREACHABLE);
+  }
+  const counted = (years || []).reduce((a, y) => a + y.count, 0);
+  const stats = { years: years && years.length && counted >= total / 2 ? years : null, span: { oldest: span.oldest, latest: span.latest }, total };
+  libraryStatsCache = { user: user.toLowerCase(), stats, at: Date.now() };
+  return stats;
 }
 
 // ===== Discover station =====
@@ -504,15 +544,13 @@ async function startRadio() {
     // Get the device ready (transfer, shuffle and repeat off) while the first song is being picked
     const token0 = await getSpotifyToken();
     if (token0) spotifyPrewarm(token0);
-    let totalScrobbles = 0;
     if (!discover) {
-      // the home card already counted the scrobbles: one request less before the first pick
-      if (radioRange) totalScrobbles = await getLastFmCountIn(user, radioRange);  // one year: its own count, so positions stay inside it
-      else if (homeTotalCache.user === user && homeTotalCache.total && Date.now() - homeTotalCache.at < HOME_TOTAL_FRESH_MS) totalScrobbles = homeTotalCache.total;
-      else ({ totalScrobbles } = await getLastFmTotalPages(user));
+      // the home card usually fetched the library stats already: no request before the first pick
+      const stats = await radioLibraryStats(user);
       if (sid !== radioSession) return;
-      if (!totalScrobbles) throw new Error(radioRange ? "No scrobbles in " + radioActiveYear + ". Pick another year." : "No scrobbles found");
-      radioTotal = totalScrobbles;
+      if (!stats.total) throw new Error(LB_MSG_EMPTY);
+      radioWeights = radioWeightsFor(stats.years, radioActiveYear, stats.span);
+      if (!radioWeights.length) throw new Error(radioActiveYear ? "No listens in " + radioActiveYear + ". Pick another year." : LB_MSG_EMPTY);
     }
     showRadioView();
     // Playback starts with the first match; the rest of the queue is fetched while it plays (see the top-up below)
@@ -745,14 +783,13 @@ function radioStop() {
 async function refreshHomeMeta() {
   const user = $("usernameInput").value.trim();
   const el = $("homeMeta");
-  if (!user) { el.textContent = "Enter your Last.fm username to start."; return; }
+  if (!user) { el.textContent = "Enter your ListenBrainz username to start."; return; }
   try {
-    const { totalScrobbles } = await getLastFmTotalPages(user);
-    homeTotalCache = { user, total: totalScrobbles, at: Date.now() };
+    const stats = await radioLibraryStats(user);
     if ($("usernameInput").value.trim() !== user) return;
-    el.textContent = user + " · " + totalScrobbles.toLocaleString("en-US") + " scrobbles";
+    el.textContent = stats.total ? user + " · " + stats.total.toLocaleString("en-US") + " listens" : LB_MSG_EMPTY;
   } catch (e) {
-    if ($("usernameInput").value.trim() === user) el.textContent = "Could not load a library for " + user;
+    if ($("usernameInput").value.trim() === user) el.textContent = e.message;
   }
 }
 
@@ -969,15 +1006,21 @@ function radioFillYears() {
   sel.innerHTML = years.map(y => '<option value="' + y + '">' + y + '</option>').join("");
   if (radioYear) sel.value = String(radioYear);
 }
-// The When list starts at the year of the user's first scrobble (one lookup per username)
+// The When list starts at the year of the user's first listen (from the library stats, shared with the home card)
 async function refreshLibraryYears() {
   const user = $("usernameInput").value.trim();
   if (!user || libraryYears.user === user.toLowerCase()) return;
   libraryYears = { user: user.toLowerCase(), first: 0 };
-  const first = await fetchEarliestYear(user);
+  const stats = await radioLibraryStats(user).catch(() => null);
   if (libraryYears.user !== user.toLowerCase()) return;
-  libraryYears.first = first || 0;
+  libraryYears.first = radioFirstYear(stats);
   radioFillYears();
+}
+// The year of the first listen: from the yearly stats, else from the oldest listen; 0 when unknown
+function radioFirstYear(stats) {
+  if (!stats) return 0;
+  if (stats.years && stats.years.length) return Math.min(...stats.years.map(y => y.year));
+  return stats.span && stats.span.oldest ? new Date(stats.span.oldest * 1000).getFullYear() : 0;
 }
 
 function showRadioView() {
@@ -1333,7 +1376,7 @@ async function saveMomentPlaylist() {
 
 // ===== node test exports (no-op in browsers) =====
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { radioVolumeIcon, radioPickTime, radioWeightsFor, radioPickFromListens, radioTrackKey, radioParseBio, radioPlaysText, radioStatsHtml, radioArtistFromInfo, radioTrackPlaysFromInfo, radioYearRange, radioMomentFromTracks, radioMomentLabel, radioMomentChip, radioMomentMeta, radioHomeHeadline, radioSessionTitle, radioLibraryYears, radioChipText, radioRateLimitText, radioRemaining, radioUrisFrom, radioShouldRefill, radioSeamDue, radioCoverUrl, radioTransportRequest, radioQueueRowHtml, radioArtistPhotoFromSpotify, radioArtistId, discoverParseStation, discoverParseSimilarArtists, discoverParseTopTracks, discoverInterleave, discoverShuffle, discoverVerdict, discoverStatsHtml, mixKindAt, radioRemoteLeft };
+  module.exports = { radioVolumeIcon, radioPickTime, radioWeightsFor, radioPickFromListens, radioTrackKey, radioFirstYear, radioParseBio, radioPlaysText, radioStatsHtml, radioArtistFromInfo, radioTrackPlaysFromInfo, radioYearRange, radioMomentFromTracks, radioMomentLabel, radioMomentChip, radioMomentMeta, radioHomeHeadline, radioSessionTitle, radioLibraryYears, radioChipText, radioRateLimitText, radioRemaining, radioUrisFrom, radioShouldRefill, radioSeamDue, radioCoverUrl, radioTransportRequest, radioQueueRowHtml, radioArtistPhotoFromSpotify, radioArtistId, discoverParseStation, discoverParseSimilarArtists, discoverParseTopTracks, discoverInterleave, discoverShuffle, discoverVerdict, discoverStatsHtml, mixKindAt, radioRemoteLeft };
 }
 
 // A resized window changes how many Up next rows fit (wide layout)

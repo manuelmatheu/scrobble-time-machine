@@ -18,6 +18,9 @@ const LB_MAX_WAIT_MS = 10000;      // a rate-limit window this short is waited o
 const LB_SONG_WINDOW = 25;         // listens read before a random time; one of them is picked (spreads picks out of silences)
 const LB_VET_ARTIST_PAGES = 3;     // pages of 1000 top artists loaded for play counts
 const LB_VET_RECORDING_PAGES = 3;  // pages of 1000 top songs loaded for play counts
+const LB_MSG_EMPTY = "Your ListenBrainz history is empty. If you just started an import from Last.fm, it can take a few hours.";
+const LB_MSG_UNREACHABLE = "ListenBrainz is not answering. Try again in a moment.";
+const lbMsgNoUser = name => "No ListenBrainz user called " + name + ". Check the name, or create an account at listenbrainz.org.";
 const SPOTIFY_REDIRECT_URI =window.location.origin + window.location.pathname;
 const SPOTIFY_SCOPES = "user-modify-playback-state user-read-playback-state user-read-currently-playing playlist-modify-private playlist-modify-public streaming user-library-modify user-library-read user-top-read";
 const SEARCH_DELAY = 500; // ms between search calls
@@ -64,13 +67,14 @@ let likedSet = new Set();
 // Library Radio
 const RADIO_START_TRACKS = 1;   // tracks matched before playback starts: the first sound should not wait for a full queue
 const RADIO_REFILL = 8;         // tracks added per top-up
-const RADIO_CONCURRENCY = 4;    // parallel Last.fm requests per round
-const RADIO_MAX_ATTEMPTS = 40;  // Last.fm fetches per fill before giving up
+const RADIO_CONCURRENCY = 4;    // parallel ListenBrainz reads per round
+const RADIO_MAX_ATTEMPTS = 40;  // ListenBrainz reads per fill before giving up
 const RADIO_UPNEXT_ROWS = 6;    // rows shown in the Up next list (phones, tablets)
 const RADIO_UPNEXT_ROWS_WIDE = 8;  // ...and on wide desktop (1100px and up), where the list panel is taller and the rows tighter
 const RADIO_ROW_PX_WIDE = 51;     // height of one Up next row in the wide panel (5px + 40px cover + 5px + 1px divider); the list shows as many as fit
 const RADIO_LOW_WATER = RADIO_UPNEXT_ROWS - 1;  // top up when fewer than a full Up next list remains after the current one (phones)
-let radioActive = false, radioUser = "", radioTotal = 0;
+let radioActive = false, radioUser = "";
+let radioWeights = [];  // Library sampling: [{ from, to, count }] rows a random time is picked from (radioPickTime)
 let radioSession = 0;           // bumped on every start/stop; stale fills compare against it
 let radioSeen = new Set();      // artist||track keys already picked this session
 let radioRefilling = false, radioExhausted = false, radioFailures = 0;
@@ -78,7 +82,7 @@ let radioCurrentUri = null, radioLastPos = 0;  // now-playing fallback when the 
 let radioPaused = false, radioPendingReissue = false;  // new tracks not in Spotify's context yet: re-issue on resume (no SDK) or at the end of the last queued track (SDK)
 let radioCarry = [];           // picks a fill collected but did not use because it was done: the next fill uses them first
 let radioStartedAt = 0;        // when the session's first play went out (for a few seconds there is no position reading to time a swap from)
-let homeTotalCache = { user: "", total: 0, at: 0 };  // the scrobble count the home card already fetched (startRadio reuses it)
+let libraryStatsCache = { user: "", stats: null, at: 0 };  // radioLibraryStats(): the home card's fetch, reused by startRadio
 const HOME_TOTAL_FRESH_MS = 10 * 60 * 1000;
 let radioSeaming = false;      // a seam swap is in flight (the 250ms timer must not start another)
 let radioContextLastUri = null;  // last URI of the most recent play we issued: after it Spotify has nothing of ours (set by spotifyPlay)

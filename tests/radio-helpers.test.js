@@ -149,6 +149,12 @@ assert.equal(new Date(y14.to * 1000).getFullYear(), 2014);
 assert.equal(new Date((y14.to + 1) * 1000).getFullYear(), 2015);
 assert.equal(new Date((y14.from - 1) * 1000).getFullYear(), 2013);
 
+// radioFirstYear: the When list starts at the first year with listens, else the oldest listen's year
+assert.equal(r.radioFirstYear({ years: [{ year: 2012 }, { year: 2009 }], span: { oldest: 1 } }), 2009);
+assert.equal(r.radioFirstYear({ years: null, span: { oldest: Math.floor(new Date(2011, 5, 1).getTime() / 1000) } }), 2011);
+assert.equal(r.radioFirstYear({ years: null, span: { oldest: 0 } }), 0);
+assert.equal(r.radioFirstYear(null), 0);
+
 // radioMomentFromTracks: listens (newest first) -> the run around one point, oldest first
 const sc = (name, uts, extra) => Object.assign({ artist: "A", track: name, album: "Al", uts, spotifyId: null }, extra);
 const T0 = 1394560000;

@@ -17,9 +17,9 @@ const realSpotifyPlay = global.spotifyPlay;
 const realShowStatus = global.showStatus;
 
 function reset() {
-  run("radioCarry = []; matchedUris = {}; allTrackCount = 0; uriToIndices = {}; totalMatched = 0; trackMeta = {}; sessionQueue = new Set(); radioSeen = new Set(); radioTotal = 1000; radioFailures = 0; radioUser = 'tester'; radioActive = true; radioExhausted = false; radioRefilling = false; radioPaused = false; radioPendingReissue = false; sdkReady = false; lastSearchError = null; radioArtistCache = {}; radioTrackCache = {}; radioBuf = { past: [], new: [] }; radioMixCursor = 0;");
+  run("radioCarry = []; matchedUris = {}; allTrackCount = 0; uriToIndices = {}; totalMatched = 0; trackMeta = {}; sessionQueue = new Set(); radioSeen = new Set(); radioWeights = [{ from: 1400000000, to: 1600000000, count: 1000 }]; radioFailures = 0; radioUser = 'tester'; radioActive = true; radioExhausted = false; radioRefilling = false; radioPaused = false; radioPendingReissue = false; sdkReady = false; lastSearchError = null; radioArtistCache = {}; radioTrackCache = {}; radioBuf = { past: [], new: [] }; radioMixCursor = 0;");
 }
-const song = n => [{ name: "Song " + n, artist: { "#text": "Artist" }, date: { uts: "1500000000" } }];
+const song = (n, uts) => ({ listens: [{ artist: "Artist", track: "Song " + n, album: "", uts: uts || 1500000000, spotifyId: null }], oldest: 1, latest: 2e9 });
 const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
 
 (async () => {
@@ -32,28 +32,28 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
 
   // 1. fills unique tracks and records bookkeeping
   reset(); let n = 0;
-  global.getLastFmScrobbleAt = async () => song(n++);
+  global.lbListens = async () => song(n++);
   assert.equal(await run("radioFill(5)"), 5);
   assert.equal(run("allTrackCount"), 5);
   assert.equal(run("matchedUris[0]"), "spotify:track:Song_0");
   assert.equal(run("sessionQueue.size"), 5);
   const meta0 = run("trackMeta[0]");
   assert.equal(meta0.name, "Song 0");
-  assert.ok(meta0.page >= 1 && meta0.page <= 1000);
+  assert.equal(meta0.page, null);  // no positions on ListenBrainz
   assert.equal(meta0.year, 2017);
   assert.equal(meta0.fromPast, true);  // a Library pick is from your history: "From 2017" in the hero and the Up next row
   assert.match(run("radioQueueRowHtml(0, trackMeta[0], s => s)"), /radio-chip past.*From 2017/);
 
   // 2. the same scrobble picked twice is queued once
   reset(); const seq = [0, 0, 1, 2]; let c = 0;
-  global.getLastFmScrobbleAt = async () => song(seq[c++]);
+  global.lbListens = async () => song(seq[c++]);
   assert.equal(await run("radioFill(3)"), 3);
   assert.deepEqual([0, 1, 2].map(i => run("trackMeta[" + i + "].name")), ["Song 0", "Song 1", "Song 2"]);
 
   // 3. two different scrobbles that resolve to one Spotify URI are queued once
   reset(); c = 0;
   const seq3 = [0, 1, 2, 3];
-  global.getLastFmScrobbleAt = async () => song(seq3[c++]);
+  global.lbListens = async () => song(seq3[c++]);
   global.spotifySearch = async (token, artist, track) => ({ uri: track === "Song 1" ? uriFor("Song 0") : uriFor(track), name: track, album: { images: [] } });
   assert.equal(await run("radioFill(3)"), 3);
   assert.equal(new Set(Object.values(run("matchedUris"))).size, 3);
@@ -61,27 +61,27 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
 
   // 4. a fill that goes stale (Cancel, Back, or a new mode) adds nothing
   reset(); n = 0;
-  global.getLastFmScrobbleAt = async () => { run("radioSession++"); return song(n++); };
+  global.lbListens = async () => { run("radioSession++"); return song(n++); };
   assert.equal(await run("radioFill(3)"), 0);
   assert.equal(run("allTrackCount"), 0);
 
   // 5. Last.fm fails, then recovers: backoff, then the streak resets
   reset(); n = 0; sleeps = []; let fails = 6;
-  global.getLastFmScrobbleAt = async () => { if (fails-- > 0) throw new Error("boom"); return song(n++); };
+  global.lbListens = async () => { if (fails-- > 0) throw new Error("boom"); return song(n++); };
   assert.equal(await run("radioFill(2)"), 2);
   assert.equal(sleeps[0], 1000);
   assert.equal(run("radioFailures"), 0);
 
   // 6. Last.fm keeps failing: terminates, backoff is capped at 8 seconds
   reset(); sleeps = [];
-  global.getLastFmScrobbleAt = async () => { throw new Error("down"); };
+  global.lbListens = async () => { throw new Error("down"); };
   assert.equal(await run("radioFill(3)"), 0);
   assert.ok(run("radioFailures") >= 3);
   assert.equal(Math.max(...sleeps), 8000);
 
   // 7. a library with one unique track: terminates and returns what it found
   reset(); sleeps = [];
-  global.getLastFmScrobbleAt = async () => song(0);
+  global.lbListens = async () => song(0);
   assert.equal(await run("radioFill(3)"), 1);
   assert.equal(run("radioFailures"), 0);
 
@@ -103,7 +103,7 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   // 9. an exhausted library is marked exhausted, says so, and never re-issues playback
   reset(); statuses = []; played = []; global.spotifySearch = defaultSearch;
   run(existing); run("radioSeen = new Set(['artist||song 0']);");
-  global.getLastFmScrobbleAt = async () => song(0);
+  global.lbListens = async () => song(0);
   await run("continueRadio()");
   assert.equal(run("radioExhausted"), true);
   assert.ok(statuses.some(m => /No more new tracks/.test(m)));
@@ -112,7 +112,7 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
 
   // 10. a transient Spotify failure (search error, or no token) must not end the stream
   reset(); statuses = []; played = []; n = 0; run(existing);
-  global.getLastFmScrobbleAt = async () => song(n++);
+  global.lbListens = async () => song(n++);
   global.spotifySearch = async () => { run("lastSearchError = 'Rate limited (429)'"); return null; };
   await run("continueRadio()");
   assert.equal(run("radioExhausted"), false);
@@ -125,7 +125,7 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
 
   // 11. a top-up that finishes while paused must not resume playback; it re-issues on resume
   reset(); played = []; n = 0; global.spotifySearch = defaultSearch; run(existing); run("radioPaused = true;");
-  global.getLastFmScrobbleAt = async () => song(n++);
+  global.lbListens = async () => song(n++);
   await run("continueRadio()");
   assert.equal(played.length, 0);
   assert.equal(run("radioPendingReissue"), true);
@@ -144,7 +144,7 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
 
   // 12b. with the SDK driving, a finished top-up does not touch playback: it waits for the seam
   reset(); played = []; n = 100; run(existing); run("sdkReady = true; sdkDeviceId = 'dev'; _sdkCurrentUri = 'spotify:track:Existing'; radioContextLastUri = 'spotify:track:Existing'; _sdkDurationMs = 180000; _sdkPositionMs = 12000;");
-  global.getLastFmScrobbleAt = async () => song(n++);
+  global.lbListens = async () => song(n++);
   await run("continueRadio()");
   assert.equal(played.length, 0);
   assert.equal(run("radioPendingReissue"), true);
@@ -167,7 +167,7 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   // 12b1. another Connect device (polling): a finished top-up waits for the end of the last track we sent, then swaps quick
   reset(); played = []; n = 100; run(existing);
   run("sdkReady = false; radioActive = true; radioSeaming = false; radioContextLastUri = 'spotify:track:Existing'; remoteSeamAt = 0; remoteFastAt = 0; remoteNow = { uri: 'spotify:track:Existing', pos: 12000, dur: 180000, playing: true, at: Date.now() };");
-  global.getLastFmScrobbleAt = async () => song(n++);
+  global.lbListens = async () => song(n++);
   await run("continueRadio()");
   assert.equal(played.length, 0);                       // mid-song on a polled device: no re-issue
   assert.equal(run("radioPendingReissue"), true);
@@ -246,7 +246,7 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   // 12b3. Next on the last track Spotify holds (the first song plays alone) swaps the unsent tracks in instead of running off the end
   reset(); played = []; n = 100; run(existing); run("radioActive = true; sdkReady = true; sdkDeviceId = 'dev'; _sdkCurrentUri = 'spotify:track:Existing'; radioContextLastUri = 'spotify:track:Existing'; _sdkDurationMs = 180000; _sdkPositionMs = 12000; radioSeaming = false;");
   assert.equal(run("radioSkipHandled()"), false, "nothing unsent and no top-up running: Spotify's own next is fine");
-  global.getLastFmScrobbleAt = async () => song(n++);
+  global.lbListens = async () => song(n++);
   await run("continueRadio()");
   assert.equal(played.length, 0);
   assert.equal(run("radioSkipHandled()"), true);
@@ -312,7 +312,7 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   // 12b4. the first sound does not wait for a full queue: playback starts with the first match, the rest is fetched behind it
   {
     reset(); n = 0; played = []; let lfmCalls = 0;
-    global.getLastFmScrobbleAt = async () => { lfmCalls++; return song(n++); };
+    global.lbListens = async () => { lfmCalls++; return song(n++); };
     // a fill that is done leaves what it already collected (and vetted) for the next one instead of throwing it away
     assert.equal(await run("radioFill(1)"), 1);
     const callsAfterFirst = lfmCalls;
@@ -325,17 +325,18 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
     const els = {};
     global.document.getElementById = id => els[id] || (els[id] = { id, style: {}, className: "", innerHTML: "", textContent: "", value: id === "usernameInput" ? "tester" : "", children: [], classList: { add() {}, remove() {}, toggle() {} }, appendChild() {}, removeAttribute() {}, setAttribute() {}, addEventListener() {} });
     global.beginSession = () => {}; global.endSessionUI = () => {}; global.startPolling = () => {}; global.checkLikedTracks = () => {};
-    global.getLastFmTotalPages = async () => { lfmCalls += 100; return { totalScrobbles: 5000 }; };
+    global.lbListenCount = async () => { lfmCalls += 100; return 5000; };
+    global.lbYearCounts = async () => null;
     global.spotifyPlay = async (token, uris) => { played.push(uris); run("radioContextLastUri = " + JSON.stringify(uris[uris.length - 1])); return true; };  // like the real one
-    run("spotifyToken = 't'; radioStation = 'library'; homeTotalCache = { user: 'tester', total: 4321, at: Date.now() };");
+    run("spotifyToken = 't'; radioStation = 'library'; libraryStatsCache = { user: 'tester', stats: { years: null, span: { oldest: 1400000000, latest: 1600000000 }, total: 4321 }, at: Date.now() };");
     let startErr = ""; const keepShow = global.showStatus; global.showStatus = (m, t) => { if (t === "error") startErr = m; };
     await run("startRadio()");
     global.showStatus = keepShow;
     assert.equal(startErr, "", "startRadio failed: " + startErr);
     assert.equal(played.length, 1);
     assert.equal(played[0].length, 1, "the first play carries only the first match");
-    assert.ok(lfmCalls < 100, "the scrobble count the home card fetched is reused");
-    assert.equal(run("radioTotal"), 4321);
+    assert.ok(lfmCalls < 100, "the library stats the home card fetched are reused");
+    assert.deepEqual(run("radioWeights"), [{ from: 1400000000, to: 1600000000, count: 1 }]);
     for (let i = 0; i < 200 && run("allTrackCount") < 9; i++) await new Promise(r => setImmediate(r));  // the background fill
     assert.ok(run("allTrackCount") >= 9, "the queue fills behind the first song");
     assert.equal(played.length, 1, "no restart mid-song: the new tracks wait for the end of the last one we sent");
@@ -343,9 +344,19 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
     assert.equal(run("radioUnsentUris().length"), run("allTrackCount") - 1);
     // an old count is not reused
     reset(); lfmCalls = 0; played = [];
-    run("homeTotalCache = { user: 'tester', total: 4321, at: Date.now() - 3600000 };");
+    run("libraryStatsCache = { user: 'tester', stats: { years: null, span: { oldest: 1400000000, latest: 1600000000 }, total: 4321 }, at: Date.now() - 3600000 };");
     await run("startRadio()");
     assert.ok(lfmCalls >= 100, "a stale count is fetched again");
+    // 12n. an empty history (an import still running) says so and starts nothing
+    reset(); played = []; run("radioStop()"); await new Promise(r => setImmediate(r));
+    run("libraryStatsCache = { user: 'tester', stats: { years: null, span: { oldest: 0, latest: 0 }, total: 0 }, at: Date.now() };");
+    global.document.getElementById("radioView").style.display = "none";
+    let emptyErr = ""; global.showStatus = (m, t) => { if (t === "error") emptyErr = m; };
+    await run("startRadio()");
+    global.showStatus = keepShow;
+    assert.equal(emptyErr, "Your ListenBrainz history is empty. If you just started an import from Last.fm, it can take a few hours.");
+    assert.equal(played.length, 0);
+    assert.equal(global.document.getElementById("radioView").style.display, "none", "the radio view does not open");
     run("radioStop()");  // the background fill of the last start must not leak into the next tests
     await new Promise(r => setImmediate(r));
     global.spotifyPlay = async (token, uris) => { played.push(uris); return true; };
@@ -460,9 +471,9 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   // 12h. Mix: alternates your past and new music in the pattern of the balance; each source is vetted its own way
   const mReset = bal => {
     dReset();
-    run("radioActiveStation = 'mix'; radioActiveBalance = '" + bal + "'; radioTotal = 1000;");
+    run("radioActiveStation = 'mix'; radioActiveBalance = '" + bal + "'; radioWeights = [{ from: 1400000000, to: 1600000000, count: 1000 }];");
     let sn = 0, fn = 0;
-    global.getLastFmScrobbleAt = async () => [{ name: "Old " + (sn++), artist: { "#text": "Artist" }, date: { uts: "1400000000" } }];
+    global.lbListens = async () => ({ listens: [{ artist: "Artist", track: "Old " + (sn++), album: "", uts: 1400000000, spotifyId: null }], oldest: 1, latest: 2e9 });
     global.getLastFmStation = async () => ({ playlist: Array.from({ length: 6 }, () => ({ name: "Fresh " + (fn++), artists: [{ name: "Newcomer" }] })) });
     global.spGet = async path => path.startsWith("/me/library/contains") ? [false] : { items: [] };
     global.getLastFmArtistInfo = async () => ({ artist: { bio: { summary: "" }, stats: { userplaycount: "0" } } });
@@ -489,12 +500,12 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   assert.equal(await run("radioFill(4)"), 4);
   assert.deepEqual([0, 1, 2, 3].map(origin), ["past", "past", "past", "past"]);
   mReset("balanced");
-  global.getLastFmScrobbleAt = async () => { throw new Error("rate limit"); };
+  global.lbListens = async () => { throw new Error("rate limit"); };
   assert.equal(await run("radioFill(3)"), 3);
   assert.deepEqual([0, 1, 2].map(origin), ["new", "new", "new"]);
   // ...and only when both fail is it a failure
   mReset("balanced");
-  global.getLastFmScrobbleAt = async () => { throw new Error("x"); };
+  global.lbListens = async () => { throw new Error("x"); };
   global.getLastFmStation = async () => { throw new Error("y"); };
   assert.equal(await run("radioFill(2)"), 0);
   assert.ok(run("radioFailures") > 0);
@@ -503,10 +514,11 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   // 12j. Library in Moments: one random point, the scrobbles around it in the order played, each carrying its moment
   reset();
   run("radioActiveStation = 'library'; radioActiveHow = 'moments'; radioRange = null; radioMomentSeq = 0;");
-  const mPage = (base, names) => ({ track: names.map((nm, k) => ({ name: nm, artist: { "#text": "M" }, date: { uts: String(base - k * 240) } })) });  // newest first
+  const mPage = (base, names) => names.map((nm, k) => ({ artist: "M", track: nm, album: "", uts: base - k * 240, spotifyId: null }));  // newest first
   const mPages = [mPage(1394567000, ["m3", "m2", "m1"]), mPage(1401631000, ["n2", "n1"])];
   let mp = 0; const mAsked = [];
-  global.getLastFmScrobbles = async (user, page, limit, range) => { mAsked.push({ page, limit, range }); return mPages[mp++ % 2]; };
+  // the read before the point returns the moment, the read after it returns nothing new
+  global.lbListens = async (user, o) => { mAsked.push(o); return { listens: o.maxTs ? mPages[mp++ % 2] : [], oldest: 1, latest: 2e9 }; };
   global.spotifySearch = defaultSearch;
   assert.equal(await run("radioFill(5)"), 5);
   assert.deepEqual([0, 1, 2, 3, 4].map(i => run("trackMeta[" + i + "].name")), ["m1", "m2", "m3", "n1", "n2"]);
@@ -514,27 +526,64 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   assert.equal(run("trackMeta[3].moment.id"), 2);
   assert.equal(run("trackMeta[0].moment.size"), 3);
   assert.equal(run("trackMeta[0].fromPast"), true);
-  assert.equal(mAsked[0].limit, 30);
-  assert.ok(mAsked[0].page >= 1 && mAsked[0].page <= Math.ceil(1000 / 30));
+  // two reads per moment around the same point: 30 before it, 15 after it
+  const mBefore = mAsked.find(o => o.maxTs), mAfter = mAsked.find(o => o.minTs);
+  assert.equal(mBefore.count, 30); assert.equal(mAfter.count, 15); assert.equal(mBefore.maxTs, mAfter.minTs);
+  assert.ok(mBefore.maxTs >= 1400000000 && mBefore.maxTs <= 1600000000);
+  // the listens after the point extend the moment forward
+  reset(); run("radioMomentSeq = 0;");
+  global.lbListens = async (user, o) => ({ listens: o.maxTs ? mPage(1394567000, ["m2", "m1"]) : mPage(1394567480, ["m4", "m3"]), oldest: 1, latest: 2e9 });
+  assert.equal(await run("radioFill(4)"), 4);
+  assert.deepEqual([0, 1, 2, 3].map(i => run("trackMeta[" + i + "].name")), ["m1", "m2", "m3", "m4"]);
   // a fill that stops mid-moment keeps the rest of it, in order, for the next one
   reset(); mp = 0; run("radioMomentSeq = 0;");
+  global.lbListens = async (user, o) => ({ listens: o.maxTs ? mPages[mp++ % 2] : [], oldest: 1, latest: 2e9 });
   assert.equal(await run("radioFill(2)"), 2);
   assert.equal(await run("radioFill(1)"), 1);
   assert.equal(run("trackMeta[2].name"), "m3");
-  // a failing Last.fm page counts as a failure (backoff), not as an empty library
-  reset(); let mFails = 2, mCalls = 0;
-  global.getLastFmScrobbles = async () => { mCalls++; if (mFails-- > 0) throw new Error("down"); return mPages[0]; };
+  // a failing ListenBrainz read counts as a failure (backoff), not as an empty library
+  reset(); let mFails = 4, mCalls = 0;
+  global.lbListens = async (user, o) => { mCalls++; if (mFails-- > 0) throw new Error("down"); return { listens: o.maxTs ? mPages[0] : [], oldest: 1, latest: 2e9 }; };
   assert.equal(await run("radioFill(1)"), 1);
-  assert.equal(mCalls, 3, "two failures, then a moment");
+  assert.equal(mCalls, 6, "two failed rounds (both reads each), then a moment");
   assert.equal(run("radioFailures"), 0);
 
-  // 12k. One year: every pick is asked inside that year
-  reset(); run("radioActiveHow = 'songs'; radioRange = radioYearRange(2014);");
-  const yRanges = []; n = 0;
-  global.getLastFmScrobbleAt = async (user, page, range) => { yRanges.push(range); return song(n++); };
+  // 12k. One year: every read is inside that year, and a read that lands before its first listen retries after the point
+  reset(); run("radioActiveHow = 'songs'; radioRange = radioYearRange(2014); radioWeights = radioWeightsFor(null, 2014, { oldest: 1, latest: 2e9 });");
+  const yAsked = []; n = 0;
+  const u2013 = Math.floor(new Date(2013, 11, 30).getTime() / 1000), u2014 = Math.floor(new Date(2014, 0, 3).getTime() / 1000);
+  global.lbListens = async (user, o) => { yAsked.push(o); return song(n++, o.maxTs ? u2013 : u2014); };
   assert.equal(await run("radioFill(2)"), 2);
-  assert.ok(yRanges.length && yRanges.every(r => r && r.from === run("radioYearRange(2014).from") && r.to === run("radioYearRange(2014).to")));
+  const y14 = run("radioYearRange(2014)");
+  assert.ok(yAsked.length && yAsked.every(o => { const t = o.maxTs || o.minTs; return t >= y14.from && t <= y14.to; }));
+  assert.ok(yAsked.some(o => o.minTs), "a read that found only 2013 retried after the point");
+  assert.equal(run("trackMeta[0].year"), 2014); assert.equal(run("trackMeta[1].year"), 2014);
   run("radioRange = null; radioActiveHow = 'songs';");
+
+  // 12l. stats computed before the import finished (they know far fewer listens than the history has): the whole span is used
+  run("libraryStatsCache = { user: '', stats: null, at: 0 };");
+  global.lbListens = async () => ({ listens: [], oldest: 1100000000, latest: 1790000000 });
+  global.lbListenCount = async () => 50000;
+  global.lbYearCounts = async () => [{ year: 2026, from: 1767225600, to: 1798761599, count: 100 }];
+  const st = await run("radioLibraryStats('Owner')");
+  assert.equal(st.years, null); assert.equal(st.total, 50000); assert.deepEqual(st.span, { oldest: 1100000000, latest: 1790000000 });
+  global.lbYearCounts = async () => [{ year: 2010, from: 1262304000, to: 1293839999, count: 30000 }, { year: 2026, from: 1767225600, to: 1798761599, count: 20000 }];
+  run("libraryStatsCache = { user: '', stats: null, at: 0 };");
+  assert.equal((await run("radioLibraryStats('Owner')")).years.length, 2, "stats that cover the history are used");
+  // a 404 names the user; anything else says ListenBrainz is not answering
+  run("libraryStatsCache = { user: '', stats: null, at: 0 };");
+  global.lbListenCount = async () => { throw Object.assign(new Error("no such user"), { status: 404 }); };
+  await assert.rejects(run("radioLibraryStats('Nobody')"), e => e.message === "No ListenBrainz user called Nobody. Check the name, or create an account at listenbrainz.org.");
+  global.lbListenCount = async () => { throw Object.assign(new Error("ListenBrainz error"), { status: 500 }); };
+  await assert.rejects(run("radioLibraryStats('Nobody')"), e => e.message === "ListenBrainz is not answering. Try again in a moment.");
+
+  // 12m. ListenBrainz rate-limits a fill: it waits and goes on; the library is not marked exhausted
+  reset(); statuses = []; let rlFails = 8; n = 0;  // two whole rounds of reads
+  global.lbListens = async () => { if (rlFails-- > 0) throw Object.assign(new Error("ListenBrainz rate limit"), { status: 429 }); return song(n++); };
+  global.spotifySearch = defaultSearch;
+  assert.equal(await run("radioFill(2)"), 2);
+  assert.equal(run("radioExhausted"), false);
+  assert.ok(!statuses.some(m => /No more new tracks/.test(m)));
 
   // 13. disconnecting Spotify tears the session down
   let resets = 0;
@@ -670,7 +719,7 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
   reset();
   run("spotifyBlockedUntil = 0; lastSearchError = null;");
   let radioSearches = 0, radioN = 0;
-  global.getLastFmScrobbleAt = async () => song(radioN++);
+  global.lbListens = async () => song(radioN++);
   global.spotifySearch = async (token, artist, track) => {
     radioSearches++;
     if (radioSearches === 2) { run("spotifyBlockedUntil = Date.now() + 60000; lastSearchError = 'Rate limited (429)'"); return null; }
