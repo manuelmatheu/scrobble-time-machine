@@ -1215,6 +1215,16 @@ function radioBioFor(idx) {
   const src = radioInfoSource(idx);
   return src ? radioArtistBio(src.artist, trackMeta[idx] && trackMeta[idx].artistMbid) : Promise.resolve(null);
 }
+// The lookup for the song at idx failed (a definite none is kept in the cache, a failure is not)
+function radioBioFailed(idx) {
+  const src = radioInfoSource(idx);
+  return !!src && !(radioNameKey(src.artist) in radioBioCache);
+}
+// Warm the cache for the song after this one, so its bio shows with it. Only with the artist's id: never a MusicBrainz search.
+function radioPrefetchBio(idx) {
+  const m = trackMeta[idx];
+  if (m && MBID_RE.test(String(m.artistMbid || "")) && radioInfoSource(idx)) radioBioFor(idx);
+}
 // Text only (textContent): Wikipedia's extract is untrusted
 function radioShowBio(bio) {
   const box = $("radioBio");
@@ -1301,13 +1311,19 @@ function radioSyncInfo() {
   if (idx < 0 || !radioInfoSource(idx)) return;
   const current = () => sid === radioSession && idx === radioInfoIdx;
   radioInfoFor(idx).then(info => { if (info && current()) radioRenderInfo(info, trackMeta[idx]); });
-  radioBioFor(idx).then(bio => {
+  const loadBio = retry => radioBioFor(idx).then(bio => {
     if (!current()) return;
+    if (!bio && retry && radioBioFailed(idx)) {  // busy: once more, a few seconds later, if this song is still playing
+      radioSleep(RADIO_BIO_RETRY_MS).then(() => { if (current()) loadBio(false); });
+      return;
+    }
     radioBioNow = bio; radioShowBio(bio);
     // Spotify answered with no photo for this artist: the bio's picture stands in
     if (bio && radioPhotoSpotify === null && radioWide()) radioShowArtistPhoto(radioPhotoChoice(null, bio));
     radioUpdateInfoVisibility();
+    radioPrefetchBio(idx + 1);
   });
+  loadBio(true);
 }
 
 // Motion helpers: CSS does the animating, these only restart a class (a no-op where the DOM is stubbed)

@@ -15,6 +15,7 @@ const LB_SIMILAR_ALGO = "session_based_days_7500_session_300_contribution_5_thre
 const LB_MAX_WAIT_MS = 10000;      // a rate-limit window this short is waited out instead of failing
 const LB_SONG_WINDOW = 25;         // listens read before a random time; one of them is picked (spreads picks out of silences)
 const MBID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;  // a MusicBrainz id
+const RADIO_BIO_RETRY_MS = 4000;  // a failed bio lookup (MusicBrainz or Wikidata busy) is tried once more after this
 const LB_VET_ARTIST_PAGES = 3;     // pages of 1000 top artists loaded for play counts
 const LB_VET_RECORDING_PAGES = 3;  // pages of 1000 top songs loaded for play counts
 const LB_MSG_EMPTY = "Your ListenBrainz history is empty. If you just started an import from Last.fm, it can take a few hours.";

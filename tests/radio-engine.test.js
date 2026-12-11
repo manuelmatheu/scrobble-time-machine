@@ -1429,5 +1429,62 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
     global.showStatus = keepStatus; global.radioArtistMbid = keepMbid; global.wikiArtistBio = keepWiki; global.spGet = keepSpGet;
   }
 
+  // 34. the next song's bio is looked up while this one plays (only with the artist id: no MusicBrainz), and a failed
+  // lookup for the playing song is tried once more a few seconds later
+  {
+    const els = {};
+    const mk = id => ({ id, style: {}, innerHTML: "", textContent: "", getAttribute(k) { return this[k] === undefined ? null : this[k]; }, setAttribute(k, v) { this[k] = String(v); }, removeAttribute(k) { delete this[k]; } });
+    global.document.getElementById = id => els[id] || (els[id] = mk(id));
+    global.window.matchMedia = () => ({ matches: false });
+    const flush = async () => { for (let k = 0; k < 8; k++) await new Promise(r => setImmediate(r)); };
+    const keepWiki = global.wikiArtistBio, keepSearch = global.mbSearchArtists, keepSleep = global.radioSleep;
+    const A = "a74b1b7f-71a5-4011-9441-d0b5e4122711", B = "8d455809-96b3-4bb6-8829-ea4beb580d35", C = "46f4e349-ddec-4131-9367-91b630a821d0";
+    const bio = name => ({ title: name, text: "About " + name, url: "https://en.wikipedia.org/wiki/" + name, thumb: "" });
+    const wikiCalls = []; let wikiAnswer = mbid => Promise.resolve(bio(mbid));
+    global.wikiArtistBio = mbid => { wikiCalls.push(mbid); return wikiAnswer(mbid); };
+    const searches = []; global.mbSearchArtists = async name => { searches.push(name); return []; };
+    global.lbTopArtists = async () => null; global.lbTopRecordings = async () => null;
+    let sleeps = []; global.radioSleep = async ms => { sleeps.push(ms); };
+    reset();
+    run("radioBioCache = {}; radioBioNow = null; radioInfoIdx = -1; radioPlayMapsCache = {};");
+    run("trackMeta = { 0: { lfmArtist: 'Radiohead', lfmTrack: 'a', artistMbid: '" + A + "' }, 1: { lfmArtist: 'Phoenix', lfmTrack: 'b', artistMbid: '" + B + "' }, 2: { lfmArtist: 'Simian', lfmTrack: 'c' }, 3: { lfmArtist: 'Pains', lfmTrack: 'd', artistMbid: '" + C + "' } };");
+    const play = idx => run("nowPlayingIndex = " + idx + "; radioSyncInfo();");
+
+    play(0); await flush();
+    assert.deepEqual(wikiCalls, [A, B], "this song's bio, then the next song's");
+    play(1);
+    await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
+    assert.equal(els.radioBioName.textContent, B, "the next song's bio was ready: it shows at once");
+    await flush();
+    assert.deepEqual(wikiCalls, [A, B], "no second lookup for a prefetched bio; the next song has no id, so it is not prefetched");
+    assert.deepEqual(searches, [], "a prefetch never searches MusicBrainz");
+
+    // a failed lookup for the playing song: one more try, RADIO_BIO_RETRY_MS later
+    wikiCalls.length = 0; sleeps = []; let fails = 1;
+    wikiAnswer = mbid => fails-- > 0 ? Promise.reject(new Error("503")) : Promise.resolve(bio(mbid));
+    play(3); await flush();
+    assert.deepEqual(sleeps, [run("RADIO_BIO_RETRY_MS")]);
+    assert.equal(wikiCalls.filter(m => m === C).length, 2, "tried again once");
+    assert.equal(els.radioBioName.textContent, C, "the retry's bio shows");
+    // still failing: only one retry
+    run("radioBioCache = {};"); wikiCalls.length = 0; sleeps = []; fails = 99;
+    play(0); await flush();
+    assert.equal(wikiCalls.filter(m => m === A).length, 2, "one retry, no more");
+    assert.equal(els.radioBio.style.display, "none");
+    // the song changes while waiting: no retry for the old one
+    run("radioBioCache = {};"); wikiCalls.length = 0; fails = 1;
+    let wake; global.radioSleep = () => new Promise(r => { wake = r; });
+    play(1); await flush();
+    wikiAnswer = mbid => Promise.resolve(bio(mbid));
+    play(3); await flush();
+    const before = wikiCalls.filter(m => m === B).length;
+    wake(); await flush();
+    assert.equal(wikiCalls.filter(m => m === B).length, before, "no retry once the song has changed");
+    assert.equal(els.radioBioName.textContent, C);
+
+    delete global.window.matchMedia;
+    global.wikiArtistBio = keepWiki; global.mbSearchArtists = keepSearch; global.radioSleep = keepSleep;
+  }
+
   console.log("radio engine: ok");
 })().catch(e => { console.error(e); process.exit(1); });
