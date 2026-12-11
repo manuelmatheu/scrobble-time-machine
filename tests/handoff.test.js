@@ -111,6 +111,7 @@ function followWith(note) { gets = 0; run("handoffFollow(" + JSON.stringify(note
 (async () => {
   // round trip: build, JSON, parse, apply in a clean session gives the same songs and meta
   fillSession(20, { momentEvery: 5, current: 10 });
+  run("trackMeta[10].artistMbid = 'a74b1b7f-71a5-4011-9441-d0b5e4122711'");  // the artist's MusicBrainz id, for the bio
   const note = handoffParseNote(JSON.parse(JSON.stringify(handoffBuildNote())));
   assert.equal(note.songs.length, 13);
   assert.equal(note.v, 1); assert.equal(note.radio.username, "bob"); assert.equal(note.radio.momentSeq, 4);
@@ -118,6 +119,7 @@ function followWith(note) { gets = 0; run("handoffFollow(" + JSON.stringify(note
   assert.equal(run("allTrackCount"), 13); assert.equal(run("matchedUris[3]"), uriOf(10));
   assert.equal(run("trackMeta[3].moment === trackMeta[4].moment"), true);
   assert.equal(run("trackMeta[3].moment.label"), "L3");
+  assert.equal(run("trackMeta[3].artistMbid"), "a74b1b7f-71a5-4011-9441-d0b5e4122711", "a follower keeps the artist id for the bio");
   assert.equal(run("uriToIndices['" + uriOf(10) + "'][0]"), 3);
   assert.equal(run("sessionQueue.size"), 13); assert.equal(run("totalMatched"), 13);
   assert.equal(run("radioUser"), "bob"); assert.equal(run("radioActiveHow"), "moments"); assert.equal(run("radioActiveYear"), 2010);

@@ -1298,5 +1298,193 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
     global.fetch = realFetch; global.getSpotifyDevices = realDevices; global.spotifyPlay = stubPlay;
   }
 
+  // 32. the artist's MusicBrainz id travels from the listen to trackMeta, and radioArtistMbid finds one cheapest first
+  {
+    const MBID = "a74b1b7f-71a5-4011-9441-d0b5e4122711", AF = "52074ba6-e495-4ef3-9bb4-0703888a9f68";
+    reset();
+    global.spotifySearch = async (token, artist, track) => ({ uri: uriFor(track), name: track, album: { images: [] } });
+    global.lbListens = async () => ({ listens: [{ artist: "Radiohead", track: "Airbag", album: "", uts: 1500000000, spotifyId: null, artistMbid: MBID }], oldest: 1, latest: 2e9 });
+    assert.equal(await run("radioFill(1)"), 1);
+    assert.equal(run("trackMeta[0].artistMbid"), MBID, "a Library pick keeps the listen's artist id");
+    // a valid hint is used as is: no stats, no MusicBrainz
+    let statsCalls = 0; const searches = [];
+    global.lbTopArtists = async () => { statsCalls++; return { artists: [{ name: "Arcade Fire", mbid: AF, plays: 3 }], total: 1 }; };
+    global.lbTopRecordings = async () => ({ recordings: [], total: 0 });
+    global.mbSearchArtists = async (name, limit) => { searches.push([name, limit]); return [{ id: "low-id", name: "Low", score: 100 }]; };
+    run("radioPlayMapsCache = {}");
+    assert.equal(await run("radioArtistMbid('Radiohead', '" + MBID + "')"), MBID);
+    assert.equal(statsCalls, 0); assert.equal(searches.length, 0);
+    // no hint: the stats know the artist
+    assert.equal(await run("radioArtistMbid('Arcade Fire', null)"), AF);
+    assert.equal(searches.length, 0, "no MusicBrainz call when the stats have the id");
+    // no hint, stats down: one exact MusicBrainz search
+    run("radioPlayMapsCache = {}");
+    global.lbTopArtists = async () => { throw new Error("down"); };
+    assert.equal(await run("radioArtistMbid('Low', 'not-a-uuid')"), "low-id");
+    assert.deepEqual(searches, [["Low", 3]]);
+    // MusicBrainz busy: the lookup fails (the caller will not cache it)
+    global.mbSearchArtists = async () => { throw new Error("503"); };
+    await assert.rejects(run("radioArtistMbid('Low', null)"));
+  }
+
+  // 33. the artist panel: a Wikipedia bio, the photo (Spotify first, Wikipedia's when Spotify has none), the counts,
+  // each when it has them; it shows even before ListenBrainz has computed the stats
+  {
+    assert.deepEqual(run("radioPhotoChoice({ url: 'https://i.scdn.co/a', link: 'L' }, { thumb: 'https://upload.wikimedia.org/t', url: 'W' })"), { url: "https://i.scdn.co/a", link: "L" });
+    assert.deepEqual(run("radioPhotoChoice(null, { thumb: 'https://upload.wikimedia.org/t', url: 'https://en.wikipedia.org/wiki/X' })"), { url: "https://upload.wikimedia.org/t", link: "https://en.wikipedia.org/wiki/X" });
+    assert.equal(run("radioPhotoChoice(null, { thumb: '', url: 'W' })"), null);
+    assert.equal(run("radioPhotoChoice(null, null)"), null);
+
+    const els = {};
+    const mk = id => ({ id, style: {}, innerHTML: "", textContent: "", getAttribute(k) { return this[k] === undefined ? null : this[k]; }, setAttribute(k, v) { this[k] = String(v); }, removeAttribute(k) { delete this[k]; } });
+    global.document.getElementById = id => els[id] || (els[id] = mk(id));
+    global.window.matchMedia = () => ({ matches: true });
+    const flush = async () => { for (let k = 0; k < 8; k++) await new Promise(r => setImmediate(r)); };
+    let toasts = 0; const keepStatus = global.showStatus; global.showStatus = () => { toasts++; };
+    const keepMbid = global.radioArtistMbid, keepWiki = global.wikiArtistBio, keepSpGet = global.spGet;
+    // stats not computed yet (204): no counts for anyone
+    global.lbTopArtists = async () => null; global.lbTopRecordings = async () => null;
+    global.radioArtistMbid = async artist => "mbid-" + artist;
+    const deferred = () => { let res, rej; const p = new Promise((a, b) => { res = a; rej = b; }); return { p, res, rej }; };
+    const wiki = {}; const wikiCalls = [];
+    global.wikiArtistBio = mbid => { wikiCalls.push(mbid); const w = wiki[mbid]; return typeof w === "function" ? w() : w ? w.p : Promise.resolve(null); };
+    const spot = {};
+    global.spGet = p => { const w = spot[p]; return w ? w.p : Promise.resolve({ images: [] }); };
+    const ids = { Radiohead: "4Z8W4fKeB5YxbusRsdQVPb", Low: "1dfeR4HaWDbWqFHLkxsg1d", Nobody: "0000000000Nobody0000", Pics: "1111111111Pics111111" };
+    const bio = name => ({ title: name, text: "About " + name, url: "https://en.wikipedia.org/wiki/" + name, thumb: "https://upload.wikimedia.org/" + name + ".jpg" });
+    const play = (idx, name) => {
+      run("nowPlayingIndex = " + idx + "; radioSyncInfo();");
+      run("radioSyncArtistPhoto(" + JSON.stringify({ artists: [{ name, uri: "spotify:artist:" + ids[name] }] }) + ")");
+    };
+    reset();
+    run("radioBioCache = {}; radioBioNow = null; radioPhotoSpotify = undefined; radioPhotoCache = {}; radioPhotoId = ''; radioInfoIdx = -1; radioPlayMapsCache = {};");
+    run("trackMeta = { 0: { lfmArtist: 'Radiohead', lfmTrack: 'Airbag' }, 1: { lfmArtist: 'Low', lfmTrack: 'Lullaby' }, 2: { lfmArtist: 'Nobody', lfmTrack: 'X' }, 3: { lfmArtist: 'Pics', lfmTrack: 'Y' } };");
+
+    // a bio and no counts: the panel shows, the text goes in as text, and Wikipedia's picture stands in for Spotify's
+    wiki["mbid-Radiohead"] = Promise.resolve({ ...bio("Radiohead"), text: "<script>x</script>" });
+    wiki["mbid-Radiohead"] = { p: wiki["mbid-Radiohead"] };
+    play(0, "Radiohead"); await flush();
+    assert.equal(els.radioInfo.style.display, "", "the panel shows without play counts");
+    assert.equal(els.radioBio.style.display, "");
+    assert.equal(els.radioBioName.textContent, "Radiohead");
+    assert.equal(els.radioBioText.textContent, "<script>x</script>");
+    assert.equal(els.radioBioText.innerHTML, "", "the bio never goes in as HTML");
+    assert.equal(els.radioBioLink.href, "https://en.wikipedia.org/wiki/Radiohead");
+    assert.equal(els.radioArtistImg.src, "https://upload.wikimedia.org/Radiohead.jpg", "Spotify has no photo: Wikipedia's");
+    assert.equal(els.radioArtistPhoto.href, "https://en.wikipedia.org/wiki/Radiohead");
+    assert.equal(toasts, 0);
+
+    // fast skipping: a late bio for the previous track never paints over the current one; photo first, then the bio
+    const lowBio = deferred(); wiki["mbid-Low"] = lowBio;
+    const slowNobody = deferred(); wiki["mbid-Nobody"] = slowNobody;
+    play(2, "Nobody"); play(1, "Low"); await flush();
+    slowNobody.res(bio("Nobody")); await flush();
+    assert.notEqual(els.radioBioName.textContent, "Nobody", "a late bio for the previous track is ignored");
+    assert.equal(els.radioArtistImg.src, undefined, "no photo yet: Spotify has none and the bio has not arrived");
+    lowBio.res(bio("Low")); await flush();
+    assert.equal(els.radioBioName.textContent, "Low");
+    assert.equal(els.radioArtistImg.src, "https://upload.wikimedia.org/Low.jpg", "the bio arriving after Spotify's empty answer");
+
+    // Spotify has a photo: Wikipedia's never replaces it
+    spot["/artists/" + ids.Pics] = { p: Promise.resolve({ images: [{ url: "https://i.scdn.co/pics", width: 640 }] }) };
+    wiki["mbid-Pics"] = { p: Promise.resolve(bio("Pics")) };
+    play(3, "Pics"); await flush();
+    assert.equal(els.radioArtistImg.src, "https://i.scdn.co/pics");
+
+    // nothing at all: no counts, no bio, no photo -> no panel
+    run("radioBioCache = {};"); wiki["mbid-Nobody"] = null;
+    play(2, "Nobody"); await flush();
+    assert.equal(els.radioBio.style.display, "none");
+    assert.equal(els.radioInfo.style.display, "none", "nothing to show: the panel hides");
+    // a new track empties the counts and hides their box, so a bio arriving first never shows an empty box
+    els.radioStats.innerHTML = "old counts"; els.radioStats.style.display = "";
+    run("radioHideInfo()");
+    assert.equal(els.radioStats.innerHTML, ""); assert.equal(els.radioStats.style.display, "none");
+    // while no track is showing ("Checking what's playing..."), a late photo does not bring the panel back
+    els.radioArtistImg.src = "https://i.scdn.co/late";
+    run("radioInfoIdx = -1; radioUpdateInfoVisibility();");
+    assert.equal(els.radioInfo.style.display, "none", "no track showing: no panel");
+    delete els.radioArtistImg.src;
+
+    // a busy service: no bio now, no toast, not kept (asked again next time); a definite none is kept
+    run("radioBioCache = {};"); wikiCalls.length = 0;
+    wiki["mbid-Busy"] = () => Promise.reject(new Error("503"));
+    assert.equal(await run("radioArtistBio('Busy', null)"), null);
+    assert.equal(run("Object.keys(radioBioCache).length"), 0, "a failed lookup is not kept");
+    await run("radioArtistBio('Busy', null)");
+    assert.equal(wikiCalls.length, 2, "asked again");
+    await run("radioArtistBio('Nobody', null)"); await run("radioArtistBio('Nobody', null)");
+    assert.equal(wikiCalls.filter(m => m === "mbid-Nobody").length, 1, "a definite none is kept");
+    assert.equal(toasts, 0);
+
+    // narrow screens: the bio shows, no photo
+    global.window.matchMedia = () => ({ matches: false });
+    run("radioBioCache = {}; radioPhotoId = ''; radioShowArtistPhoto(null);");
+    play(0, "Radiohead"); await flush();
+    assert.equal(els.radioBio.style.display, "");
+    assert.equal(els.radioArtistImg.src, undefined, "no photo on a narrow screen");
+    assert.equal(els.radioInfo.style.display, "");
+
+    delete global.window.matchMedia;
+    global.showStatus = keepStatus; global.radioArtistMbid = keepMbid; global.wikiArtistBio = keepWiki; global.spGet = keepSpGet;
+  }
+
+  // 34. the next song's bio is looked up while this one plays (only with the artist id: no MusicBrainz), and a failed
+  // lookup for the playing song is tried once more a few seconds later
+  {
+    const els = {};
+    const mk = id => ({ id, style: {}, innerHTML: "", textContent: "", getAttribute(k) { return this[k] === undefined ? null : this[k]; }, setAttribute(k, v) { this[k] = String(v); }, removeAttribute(k) { delete this[k]; } });
+    global.document.getElementById = id => els[id] || (els[id] = mk(id));
+    global.window.matchMedia = () => ({ matches: false });
+    const flush = async () => { for (let k = 0; k < 8; k++) await new Promise(r => setImmediate(r)); };
+    const keepWiki = global.wikiArtistBio, keepSearch = global.mbSearchArtists, keepSleep = global.radioSleep;
+    const A = "a74b1b7f-71a5-4011-9441-d0b5e4122711", B = "8d455809-96b3-4bb6-8829-ea4beb580d35", C = "46f4e349-ddec-4131-9367-91b630a821d0";
+    const bio = name => ({ title: name, text: "About " + name, url: "https://en.wikipedia.org/wiki/" + name, thumb: "" });
+    const wikiCalls = []; let wikiAnswer = mbid => Promise.resolve(bio(mbid));
+    global.wikiArtistBio = mbid => { wikiCalls.push(mbid); return wikiAnswer(mbid); };
+    const searches = []; global.mbSearchArtists = async name => { searches.push(name); return []; };
+    global.lbTopArtists = async () => null; global.lbTopRecordings = async () => null;
+    let sleeps = []; global.radioSleep = async ms => { sleeps.push(ms); };
+    reset();
+    run("radioBioCache = {}; radioBioNow = null; radioInfoIdx = -1; radioPlayMapsCache = {};");
+    run("trackMeta = { 0: { lfmArtist: 'Radiohead', lfmTrack: 'a', artistMbid: '" + A + "' }, 1: { lfmArtist: 'Phoenix', lfmTrack: 'b', artistMbid: '" + B + "' }, 2: { lfmArtist: 'Simian', lfmTrack: 'c' }, 3: { lfmArtist: 'Pains', lfmTrack: 'd', artistMbid: '" + C + "' } };");
+    const play = idx => run("nowPlayingIndex = " + idx + "; radioSyncInfo();");
+
+    play(0); await flush();
+    assert.deepEqual(wikiCalls, [A, B], "this song's bio, then the next song's");
+    play(1);
+    await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
+    assert.equal(els.radioBioName.textContent, B, "the next song's bio was ready: it shows at once");
+    await flush();
+    assert.deepEqual(wikiCalls, [A, B], "no second lookup for a prefetched bio; the next song has no id, so it is not prefetched");
+    assert.deepEqual(searches, [], "a prefetch never searches MusicBrainz");
+
+    // a failed lookup for the playing song: one more try, RADIO_BIO_RETRY_MS later
+    wikiCalls.length = 0; sleeps = []; let fails = 1;
+    wikiAnswer = mbid => fails-- > 0 ? Promise.reject(new Error("503")) : Promise.resolve(bio(mbid));
+    play(3); await flush();
+    assert.deepEqual(sleeps, [run("RADIO_BIO_RETRY_MS")]);
+    assert.equal(wikiCalls.filter(m => m === C).length, 2, "tried again once");
+    assert.equal(els.radioBioName.textContent, C, "the retry's bio shows");
+    // still failing: only one retry
+    run("radioBioCache = {};"); wikiCalls.length = 0; sleeps = []; fails = 99;
+    play(0); await flush();
+    assert.equal(wikiCalls.filter(m => m === A).length, 2, "one retry, no more");
+    assert.equal(els.radioBio.style.display, "none");
+    // the song changes while waiting: no retry for the old one
+    run("radioBioCache = {};"); wikiCalls.length = 0; fails = 1;
+    let wake; global.radioSleep = () => new Promise(r => { wake = r; });
+    play(1); await flush();
+    wikiAnswer = mbid => Promise.resolve(bio(mbid));
+    play(3); await flush();
+    const before = wikiCalls.filter(m => m === B).length;
+    wake(); await flush();
+    assert.equal(wikiCalls.filter(m => m === B).length, before, "no retry once the song has changed");
+    assert.equal(els.radioBioName.textContent, C);
+
+    delete global.window.matchMedia;
+    global.wikiArtistBio = keepWiki; global.mbSearchArtists = keepSearch; global.radioSleep = keepSleep;
+  }
+
   console.log("radio engine: ok");
 })().catch(e => { console.error(e); process.exit(1); });
