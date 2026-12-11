@@ -42,6 +42,8 @@ const reset = () => { asked = []; answers = []; };
   // wikiSummaryFrom: title, text, page and thumbnail; unsafe URLs dropped; disambiguation pages are not a bio
   const S = { type: "standard", title: "Radiohead", extract: "Radiohead are an English rock band.", thumbnail: { source: "https://upload.wikimedia.org/x.jpg" }, content_urls: { desktop: { page: "https://en.wikipedia.org/wiki/Radiohead" } } };
   assert.deepEqual(wikiSummaryFrom(S), { title: "Radiohead", text: "Radiohead are an English rock band.", url: "https://en.wikipedia.org/wiki/Radiohead", thumb: "https://upload.wikimedia.org/x.jpg" });
+  assert.equal(wikiSummaryFrom({ ...S, title: "Low (banda)" }).title, "Low", "the article's disambiguation suffix is not part of the name");
+  assert.equal(wikiSummaryFrom({ ...S, title: "(hed) p.e." }).title, "(hed) p.e.");
   assert.equal(wikiSummaryFrom({ ...S, type: "disambiguation" }), null);
   assert.equal(wikiSummaryFrom({ ...S, extract: "" }), null);
   assert.equal(wikiSummaryFrom(null), null);

@@ -899,7 +899,7 @@ function radioResetHero() {
   $("radioFill").style.width = "0"; $("radioElapsed").textContent = "0:00"; $("radioDuration").textContent = "0:00";
   $("radioPlay").innerHTML = '<i class="ph-fill ph-play"></i>';
   radioInfoIdx = -1; radioHideInfo();
-  radioPhotoId = ""; radioShowArtistPhoto(null);
+  radioPhotoId = ""; radioPhotoSpotify = undefined; radioShowArtistPhoto(null);
   radioShowSource("");
   radioMomentShown = null;
   if ($("radioMoment")) $("radioMoment").style.display = "none";
@@ -1175,9 +1175,12 @@ async function radioInfoFor(idx) {
   return { artist: src.artist, track: src.track, plays: artist ? artist.plays : null, trackPlays };
 }
 
+// The panel and everything in it go (a new track, a stopped radio); each part comes back as its lookup answers
 function radioHideInfo() {
-  const box = $("radioInfo");
+  const box = $("radioInfo"), stats = $("radioStats");
   if (box) box.style.display = "none";
+  if (stats) stats.innerHTML = "";
+  radioBioNow = null; radioShowBio(null);
 }
 
 function radioRenderInfo(info, meta) {
@@ -1185,7 +1188,43 @@ function radioRenderInfo(info, meta) {
     || radioStatsHtml(info.artist, info.plays, info.track, info.trackPlays, escHtml);
   $("radioStats").innerHTML = stats;
   $("radioStats").style.display = stats ? "" : "none";
-  $("radioInfo").style.display = stats ? "" : "none";
+  radioUpdateInfoVisibility();
+}
+
+// The panel shows when it has anything: your play counts, a bio, or (wide desktop) a photo
+function radioUpdateInfoVisibility() {
+  const box = $("radioInfo");
+  if (!box) return;
+  const stats = $("radioStats"), img = $("radioArtistImg");
+  const photo = radioWide() && img && img.getAttribute && img.getAttribute("src");
+  box.style.display = (stats && stats.innerHTML) || radioBioNow || photo ? "" : "none";
+}
+
+// ===== Artist bio (Wikipedia) =====
+let radioBioCache = {};  // artist name key -> promise of { title, text, url, thumb } | null (a failed lookup is never kept)
+let radioBioNow = null;  // the bio showing for radioInfoIdx
+// The artist's bio, once per artist. Never rejects: a busy or failing service resolves null and is asked again next time.
+function radioArtistBio(artist, mbidHint) {
+  const k = radioNameKey(artist);
+  if (!(k in radioBioCache)) radioBioCache[k] = radioArtistMbid(artist, mbidHint).then(id => id ? wikiArtistBio(id) : null).catch(() => undefined);
+  const p = radioBioCache[k];
+  return p.then(b => { if (b === undefined && radioBioCache[k] === p) delete radioBioCache[k]; return b || null; });
+}
+function radioBioFor(idx) {
+  const src = radioInfoSource(idx);
+  return src ? radioArtistBio(src.artist, trackMeta[idx] && trackMeta[idx].artistMbid) : Promise.resolve(null);
+}
+// Text only (textContent): Wikipedia's extract is untrusted
+function radioShowBio(bio) {
+  const box = $("radioBio");
+  if (!box) return;
+  box.style.display = bio ? "" : "none";
+  if (!bio) return;
+  $("radioBioName").textContent = bio.title;
+  $("radioBioText").textContent = bio.text;
+  const link = $("radioBioLink");
+  link.style.display = bio.url ? "" : "none";
+  if (bio.url) link.href = bio.url; else link.removeAttribute("href");
 }
 
 // ===== Artist photo (Spotify) =====
@@ -1210,6 +1249,7 @@ function radioArtistId(track) {
 
 let radioPhotoCache = {};  // artist id -> promise of { url, link } | null (a failed request is never kept)
 let radioPhotoId = "";     // artist whose photo is showing (or loading)
+let radioPhotoSpotify;     // Spotify's answer for radioPhotoId: undefined while loading, null when it has no photo
 function radioArtistPhoto(id) {
   if (!(id in radioPhotoCache)) radioPhotoCache[id] = spGet("/artists/" + id).then(radioArtistPhotoFromSpotify, () => undefined);
   return radioPhotoCache[id].then(p => { if (p === undefined) delete radioPhotoCache[id]; return p || null; });
@@ -1220,6 +1260,18 @@ function radioShowArtistPhoto(p) {
   if (!box || !img) return;
   if (p) { img.src = p.url; img.style.display = ""; } else { img.removeAttribute("src"); img.style.display = "none"; }
   if (p && p.link) box.href = p.link; else box.removeAttribute("href");
+  const label = p && /\.wikipedia\.org\//.test(p.link || "") ? "Open the artist on Wikipedia" : "Open the artist on Spotify";
+  if (box.setAttribute) { box.setAttribute("title", label); box.setAttribute("aria-label", label); }
+}
+
+// Spotify's photo; when Spotify has none, the bio's picture (linking to the article); else none
+function radioPhotoChoice(spotifyPhoto, bio) {
+  if (spotifyPhoto) return spotifyPhoto;
+  return bio && bio.thumb ? { url: bio.thumb, link: bio.url } : null;
+}
+
+function radioWide() {
+  return typeof window === "undefined" || !window.matchMedia || window.matchMedia("(min-width:1100px)").matches;
 }
 
 // Called on every player event: loads the photo when the playing artist changes (wide desktop only: phones never show it)
@@ -1227,11 +1279,16 @@ function radioSyncArtistPhoto(track) {
   const img = $("radioArtistImg");
   if (!img) return;
   const id = radioArtistId(track);
-  const wide = typeof window === "undefined" || !window.matchMedia || window.matchMedia("(min-width:1100px)").matches;
+  const wide = radioWide();
   if (id === radioPhotoId && (!wide || img.getAttribute("src"))) return;
-  if (id !== radioPhotoId) { radioPhotoId = id; radioShowArtistPhoto(null); }
+  if (id !== radioPhotoId) { radioPhotoId = id; radioPhotoSpotify = undefined; radioShowArtistPhoto(null); }
   if (!id || !wide) return;
-  radioArtistPhoto(id).then(p => { if (id === radioPhotoId) radioShowArtistPhoto(p); });
+  radioArtistPhoto(id).then(p => {
+    if (id !== radioPhotoId) return;
+    radioPhotoSpotify = p;
+    radioShowArtistPhoto(radioPhotoChoice(p, radioBioNow));
+    radioUpdateInfoVisibility();
+  });
 }
 
 // Load the panel when the playing track changes (radioRenderNow runs on every player event)
@@ -1241,9 +1298,14 @@ function radioSyncInfo() {
   const idx = radioInfoIdx, sid = radioSession;
   radioHideInfo();
   if (idx < 0 || !radioInfoSource(idx)) return;
-  radioInfoFor(idx).then(info => {
-    if (!info || sid !== radioSession || idx !== radioInfoIdx) return;
-    radioRenderInfo(info, trackMeta[idx]);
+  const current = () => sid === radioSession && idx === radioInfoIdx;
+  radioInfoFor(idx).then(info => { if (info && current()) radioRenderInfo(info, trackMeta[idx]); });
+  radioBioFor(idx).then(bio => {
+    if (!current()) return;
+    radioBioNow = bio; radioShowBio(bio);
+    // Spotify answered with no photo for this artist: the bio's picture stands in
+    if (bio && radioPhotoSpotify === null && radioWide()) radioShowArtistPhoto(radioPhotoChoice(null, bio));
+    radioUpdateInfoVisibility();
   });
 }
 
@@ -1442,7 +1504,7 @@ async function saveMomentPlaylist() {
 
 // ===== node test exports (no-op in browsers) =====
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { radioVolumeIcon, radioPickTime, radioWeightsFor, radioPickFromListens, radioTrackKey, radioFirstYear, radioNameKey, radioPlaysText, radioStatsHtml, radioYearRange, radioMomentFromTracks, radioMomentLabel, radioMomentChip, radioMomentMeta, radioHomeHeadline, radioSessionTitle, radioLibraryYears, radioChipText, radioRateLimitText, radioRemaining, radioUrisFrom, radioShouldRefill, radioSeamDue, radioCoverUrl, radioTransportRequest, radioQueueRowHtml, radioArtistPhotoFromSpotify, radioArtistId, radioExactMbid, discoverParseStation, discoverInterleave, discoverShuffle, discoverVerdict, discoverStatsHtml, mixKindAt, radioRemoteLeft };
+  module.exports = { radioVolumeIcon, radioPickTime, radioWeightsFor, radioPickFromListens, radioTrackKey, radioFirstYear, radioNameKey, radioPlaysText, radioStatsHtml, radioYearRange, radioMomentFromTracks, radioMomentLabel, radioMomentChip, radioMomentMeta, radioHomeHeadline, radioSessionTitle, radioLibraryYears, radioChipText, radioRateLimitText, radioRemaining, radioUrisFrom, radioShouldRefill, radioSeamDue, radioCoverUrl, radioTransportRequest, radioQueueRowHtml, radioArtistPhotoFromSpotify, radioArtistId, radioExactMbid, radioPhotoChoice, discoverParseStation, discoverInterleave, discoverShuffle, discoverVerdict, discoverStatsHtml, mixKindAt, radioRemoteLeft };
 }
 
 // A resized window changes how many Up next rows fit (wide layout)

@@ -35,7 +35,7 @@ function wikiSummaryFrom(d) {
   const page = d.content_urls && d.content_urls.desktop && d.content_urls.desktop.page;
   const thumb = d.thumbnail && d.thumbnail.source;
   return {
-    title: typeof d.title === "string" ? d.title : "",
+    title: typeof d.title === "string" ? d.title.replace(/(.) \([^()]*\)$/, "$1") : "",  // "Low (band)" -> "Low"
     text: d.extract.trim(),
     url: typeof page === "string" && /^https:\/\/[a-z-]+\.wikipedia\.org\/[^"'<>\s]+$/.test(page) ? page : "",
     thumb: typeof thumb === "string" && /^https:\/\/[^"'<>\s]+$/.test(thumb) ? thumb : ""
