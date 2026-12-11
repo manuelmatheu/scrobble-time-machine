@@ -43,9 +43,9 @@ async function initiateSpotifyAuth() {
   const v = rndStr(128), ch = b64url(await sha256(v));
   const user = $("usernameInput").value.trim();
   sessionStorage.setItem("spotify_code_verifier", v);
-  sessionStorage.setItem("lastfm_username", user);
+  sessionStorage.setItem("lb_username", user);
   // an installed app (PWA) can come back from Spotify in a new browsing context where sessionStorage is empty: keep a copy for the round trip
-  try { localStorage.setItem("spotify_code_verifier", v); localStorage.setItem("lastfm_username", user || localStorage.getItem("lastfm_username") || ""); } catch {}
+  try { localStorage.setItem("spotify_code_verifier", v); localStorage.setItem("lb_username", user || localStorage.getItem("lb_username") || ""); } catch {}
   // state: the return must carry what this browser sent, so a login another site starts cannot land here
   const state = rndStr(32);
   sessionStorage.setItem("spotify_auth_state", state);
@@ -76,7 +76,7 @@ async function exchangeCodeForToken(code) {
   localStorage.setItem("spotify_access_token", d.access_token);
   localStorage.setItem("spotify_refresh_token", d.refresh_token);
   localStorage.setItem("spotify_token_expires", Date.now() + d.expires_in * 1000);
-  const u = sessionStorage.getItem("lastfm_username") || localStorage.getItem("lastfm_username"); if (u) { $("usernameInput").value = u; refreshLibraryYears(); }
+  const u = sessionStorage.getItem("lb_username") || localStorage.getItem("lb_username"); if (u) { $("usernameInput").value = u; refreshLibraryYears(); }
   window.history.replaceState({}, document.title, window.location.pathname);
   return d.access_token;
 }
@@ -225,6 +225,41 @@ async function spotifySearch(token, artist, track) {
 
   searchCache[ck] = res.item;
   return res.item;
+}
+
+// An artist's most popular songs on Spotify (names, best first, only that artist's): Discover's source when ListenBrainz
+// will not give them. Every hit goes into the search cache, so the song search that follows sends nothing. [] during a
+// cooldown or on a failure.
+async function spotifyArtistTopTracks(token, artist) {
+  if (!token || spotifyBlockedFor() > 0) return [];
+  const res = await runSpotifySearch(token, 'artist:"' + String(artist).replace(/"/g, "") + '"', undefined, 10);
+  const mine = (res.items || []).filter(it => it && it.name && (it.artists || []).some(a => spotifyLooseMatch(a.name, artist)));
+  mine.forEach(it => { searchCache[(artist + "||" + it.name).toLowerCase()] = it; });
+  return mine.map(it => it.name);
+}
+
+// A listen ListenBrainz recorded from Spotify carries the track's ID: one exact lookup instead of a search (no mismatch).
+// Same cache key and the same 429 handling as spotifySearch; null when Spotify has no such track or the call failed.
+async function spotifyTrackById(token, id, artist, track, retries) {
+  const ck = (artist + "||" + track).toLowerCase();
+  if (ck in searchCache) return searchCache[ck];
+  if (spotifyBlockedFor() > 0) return null;
+  if (retries === undefined) retries = 2;
+  try {
+    const r = await fetch("https://api.spotify.com/v1/tracks/" + encodeURIComponent(id), { headers: { Authorization: "Bearer " + token } });
+    if (r.status === 429) {
+      const w = parseInt(r.headers.get("Retry-After") || "5"), secs = isNaN(w) ? 5 : w;
+      if (secs <= 5 && retries > 0) { await new Promise(x => setTimeout(x, secs * 1000)); return spotifyTrackById(token, id, artist, track, retries - 1); }
+      spotifyBlockedUntil = Date.now() + secs * 1000;
+      lastSearchError = "Rate limited (429)";
+      return null;
+    }
+    if (!r.ok) return null;
+    const t = await r.json();
+    if (!t || !t.uri) return null;
+    searchCache[ck] = t;
+    return t;
+  } catch (e) { return null; }
 }
 
 async function transferPlayback(token, deviceId) {
