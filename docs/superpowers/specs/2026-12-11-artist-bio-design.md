@@ -45,11 +45,11 @@ Goal: the panel shows the photo and a short bio again, on every station, whether
 - the extract clamped to 4 lines;
 - a "Read more on Wikipedia" link, which also serves as attribution: Wikipedia text is CC BY-SA.
 
-The link color uses a token: the old `--lastfm-red-text` does not fit, so it gets a neutral link token, and the `contrast` and `design-system` tests must pass. The photo stays wide-desktop only and Spotify first. The Wikipedia thumbnail is used only when Spotify has no image, and then the photo links to the Wikipedia page.
+The link uses existing tokens, like the footer links: `--text-tertiary`, with `--lastfm-red-text` on hover. There is no new token, and the `contrast` and `design-system` tests must pass. The photo stays wide-desktop only and Spotify first. The Wikipedia thumbnail is used only when Spotify has no image, and then the photo links to the Wikipedia page.
 
 **7. Code placement (builder's call, suggested).**
 - A new `js/wikipedia.js` for the Wikidata and Wikipedia fetchers and their pure parsers. It loads after `listenbrainz.js`, is added to `sw.js` SHELL with `CACHE` bumped, and its pure parsers are exported through the `module.exports` guard.
-- The MusicBrainz name-match guard sits next to `mbArtistMbid()`.
+- The MusicBrainz request moves into `mbSearchArtists()`, next to `mbArtistMbid()`. The name-match guard (`radioExactMbid()`) sits in `radio.js`, where `radioNameKey()` lives.
 
 **8. Tests.**
 - Pure: the Wikidata search and sitelink parsers (language pick, fallback to English), the summary parser (disambiguation, missing thumbnail, unsafe URLs rejected like `radioArtistPhotoFromSpotify`), the MusicBrainz name guard, and `artistMbid` kept by `lbNormalizeListens`.
