@@ -18,13 +18,8 @@ global.fetch = async url => {
 const reset = () => { asked = []; answers = []; };
 
 (async () => {
-  // wikiLang: the browser's language (primary subtag), else English
   // (Node 21+ has a read-only global navigator of its own: define it instead of assigning it)
   const setNav = v => Object.defineProperty(globalThis, "navigator", { value: v, configurable: true, writable: true });
-  setNav({ language: "es-AR" }); assert.equal(wikiLang(), "es");
-  setNav({ language: "" }); assert.equal(wikiLang(), "en");
-  setNav({ language: "x-klingon-12345" }); assert.equal(wikiLang(), "en");
-  setNav(undefined); assert.equal(wikiLang(), "en");
 
   // wikiQidFromSearch: the item id of the first hit
   assert.equal(wikiQidFromSearch({ query: { search: [{ title: "Q44190" }] } }), "Q44190");
@@ -32,7 +27,7 @@ const reset = () => { asked = []; answers = []; };
   assert.equal(wikiQidFromSearch({ query: { search: [{ title: "Property:P434" }] } }), null);
   assert.equal(wikiQidFromSearch(null), null);
 
-  // wikiPickSitelink: the browser's language first, else English, else none
+  // wikiPickSitelink: the asked language first, else English, else none
   const SL = { entities: { Q1: { sitelinks: { enwiki: { title: "Low (band)" }, eswiki: { title: "Low (banda)" } } } } };
   assert.deepEqual(wikiPickSitelink(SL, "Q1", "es"), { lang: "es", title: "Low (banda)" });
   assert.deepEqual(wikiPickSitelink(SL, "Q1", "fr"), { lang: "en", title: "Low (band)" });
@@ -71,6 +66,16 @@ const reset = () => { asked = []; answers = []; };
   await wikiArtistBio(MB, "en");
   assert.match(asked[1], /sitefilter=enwiki&/);
   assert.equal(asked[2], "https://en.wikipedia.org/api/rest_v1/page/summary/AC%2FDC%3F");
+
+  // the bio is always in English, like the rest of the app, whatever the browser's language
+  reset(); setNav({ language: "es-AR" });
+  answers.push({ status: 200, body: { query: { search: [{ title: "Q44190" }] } } },
+    { status: 200, body: { entities: { Q44190: { sitelinks: { enwiki: { title: "Radiohead" }, eswiki: { title: "Radiohead" } } } } } },
+    { status: 200, body: S });
+  await wikiArtistBio(MB);
+  assert.match(asked[1], /sitefilter=enwiki&/);
+  assert.equal(asked[2], "https://en.wikipedia.org/api/rest_v1/page/summary/Radiohead");
+  setNav(undefined);
 
   // a definite none resolves null, and stops early
   reset(); answers.push({ status: 200, body: { query: { search: [] } } });

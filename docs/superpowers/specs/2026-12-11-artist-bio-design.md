@@ -34,7 +34,7 @@ Goal: the panel shows the photo and a short bio again, on every station, whether
 
 **3. Wikidata** (CORS open with `origin=*`, verified 2026-12-11):
 - `https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=haswbstatement:P434=<mbid>&srlimit=1&format=json&origin=*` -> item id (`Q44190`). P434 is the item's own MusicBrainz artist ID, so there is no MusicBrainz call in this step. MusicBrainz often answers 503 when it is busy: 2 of 3 calls did during the check.
-- `action=wbgetentities&ids=<Q>&props=sitelinks&sitefilter=<lang>wiki|enwiki&format=json&origin=*` -> article title. `<lang>` is the browser's language (`navigator.language`, primary subtag). Its article is used when it exists, else English.
+- `action=wbgetentities&ids=<Q>&props=sitelinks&sitefilter=<lang>wiki|enwiki&format=json&origin=*` -> article title. `<lang>` was first the browser's language; since 2026-12-11 it is always English (`sitefilter=enwiki`), to match the app, which is in English (owner's call after seeing Spanish bios).
 
 **4. Wikipedia summary** (CORS open, verified): `https://<lang>.wikipedia.org/api/rest_v1/page/summary/<title>`. It gives `extract` (plain text), `thumbnail.source`, and `content_urls.desktop.page`. A `type` of `disambiguation` means no bio.
 

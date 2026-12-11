@@ -5,13 +5,6 @@
 
 const WIKIDATA_API = "https://www.wikidata.org/w/api.php";
 
-// The browser's language (primary subtag), for its Wikipedia; English when unknown
-function wikiLang() {
-  const l = typeof navigator !== "undefined" && navigator && navigator.language;
-  const sub = String(l || "").split("-")[0].toLowerCase();
-  return /^[a-z]{2,3}$/.test(sub) ? sub : "en";
-}
-
 // Wikidata search result -> the item id of the first hit ("Q44190"), or null
 function wikiQidFromSearch(d) {
   const hit = d && d.query && Array.isArray(d.query.search) ? d.query.search[0] : null;
@@ -48,11 +41,11 @@ async function wikiJson(url) {
   return r.json();
 }
 
-// The bio of the artist with this MusicBrainz id. null when there is none (no Wikidata item, no article, a
+// The bio of the artist with this MusicBrainz id, from the English Wikipedia (lang overrides it). null when there is none (no Wikidata item, no article, a
 // disambiguation page); throws when a service is busy or fails, so the caller can ask again later.
 async function wikiArtistBio(mbid, lang) {
   if (!MBID_RE.test(String(mbid || ""))) return null;
-  lang = lang || wikiLang();
+  lang = lang || "en";  // the app is in English, so is the bio
   const qid = wikiQidFromSearch(await wikiJson(WIKIDATA_API + "?" + new URLSearchParams({
     action: "query", list: "search", srsearch: "haswbstatement:P434=" + mbid, srlimit: "1", format: "json", origin: "*" })));
   if (!qid) return null;
@@ -68,5 +61,5 @@ async function wikiArtistBio(mbid, lang) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { wikiLang, wikiQidFromSearch, wikiPickSitelink, wikiSummaryFrom };
+  module.exports = { wikiQidFromSearch, wikiPickSitelink, wikiSummaryFrom };
 }
