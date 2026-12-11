@@ -24,7 +24,7 @@ function handoffBuildNote() {
     if (!uri || !m) continue;
     keep(m.moment);
     songs.push({ uri, name: m.name, artist: m.artist, album: m.album, art: m.art, page: m.page, year: m.year, fromPast: m.fromPast,
-      source: m.source, kind: m.kind, artistPlays: m.artistPlays, lfmArtist: m.lfmArtist, lfmTrack: m.lfmTrack, momentId: m.moment ? m.moment.id : undefined });
+      source: m.source, kind: m.kind, artistPlays: m.artistPlays, lfmArtist: m.lfmArtist, lfmTrack: m.lfmTrack, artistMbid: m.artistMbid, momentId: m.moment ? m.moment.id : undefined });
   }
   const carry = radioCarry.map(p => {
     keep(p.moment);
@@ -61,7 +61,7 @@ function handoffApplyNote(note) {
   note.songs.forEach(s => {
     const idx = allTrackCount++;
     matchedUris[idx] = s.uri; registerUri(s.uri, idx); sessionQueue.add(s.uri); totalMatched++;
-    const m = { name: s.name, artist: s.artist, album: s.album, page: s.page, year: s.year, art: s.art, lfmArtist: s.lfmArtist, lfmTrack: s.lfmTrack };
+    const m = { name: s.name, artist: s.artist, album: s.album, page: s.page, year: s.year, art: s.art, lfmArtist: s.lfmArtist, lfmTrack: s.lfmTrack, artistMbid: s.artistMbid || null };
     if (s.fromPast) m.fromPast = true;
     if (s.source) Object.assign(m, { source: s.source, kind: s.kind, artistPlays: s.artistPlays });
     if (s.momentId != null && byId[s.momentId]) m.moment = byId[s.momentId];

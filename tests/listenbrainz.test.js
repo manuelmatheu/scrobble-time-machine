@@ -94,6 +94,11 @@ const raw = (over, info) => Object.assign({ listened_at: 1500000000, track_metad
   assert.deepEqual(await mbSearchArtists("Low", 3), [{ id: "low", name: "Low", score: 100 }]);
   assert.equal(asked[0], "https://musicbrainz.org/ws/2/artist?query=artist%3A%22Low%22&fmt=json&limit=3");
   await assert.rejects(mbSearchArtists("Low", 3));
+  // calls made together still go out one per 1.1 s (each reserves its slot before waiting)
+  reset(); vm.runInThisContext("mbLastAt = 0");
+  await Promise.all(["A", "B", "C"].map(n => mbSearchArtists(n, 1)));
+  assert.equal(slept.length, 2);
+  assert.ok(slept[0] > 1000 && slept[1] > 2100, "spaced, not a burst: " + slept);
 
   // lbFetch: errors carry the status; a 429 sets the cooldown and the next call waits it out first
   reset(); answers.push({ status: 404, body: { error: "Cannot find user" } });

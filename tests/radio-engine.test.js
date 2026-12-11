@@ -1396,6 +1396,15 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
     play(2, "Nobody"); await flush();
     assert.equal(els.radioBio.style.display, "none");
     assert.equal(els.radioInfo.style.display, "none", "nothing to show: the panel hides");
+    // a new track empties the counts and hides their box, so a bio arriving first never shows an empty box
+    els.radioStats.innerHTML = "old counts"; els.radioStats.style.display = "";
+    run("radioHideInfo()");
+    assert.equal(els.radioStats.innerHTML, ""); assert.equal(els.radioStats.style.display, "none");
+    // while no track is showing ("Checking what's playing..."), a late photo does not bring the panel back
+    els.radioArtistImg.src = "https://i.scdn.co/late";
+    run("radioInfoIdx = -1; radioUpdateInfoVisibility();");
+    assert.equal(els.radioInfo.style.display, "none", "no track showing: no panel");
+    delete els.radioArtistImg.src;
 
     // a busy service: no bio now, no toast, not kept (asked again next time); a definite none is kept
     run("radioBioCache = {};"); wikiCalls.length = 0;

@@ -263,7 +263,6 @@ button.spotify-badge:hover { border-color:var(--spotify-green); }
 .radio-stats strong { color:var(--text-primary); font-weight:700; }
 .radio-artist-photo { display:none; }  /* wide desktop only: see the min-width:1100px block */
 .radio-info-body { min-width:0; flex:1; }
-.radio-stats + .radio-bio { margin-top:12px; }
 .radio-bio-name { font-size:18px; font-weight:800; letter-spacing:-0.3px; margin-bottom:8px; }
 .radio-bio-text { font-size:14px; line-height:1.6; color:var(--text-secondary); display:-webkit-box; -webkit-line-clamp:4; line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; margin-bottom:8px; }
 .radio-bio-link { font-size:13px; color:var(--text-tertiary); text-decoration:none; }

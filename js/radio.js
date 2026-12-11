@@ -1179,7 +1179,7 @@ async function radioInfoFor(idx) {
 function radioHideInfo() {
   const box = $("radioInfo"), stats = $("radioStats");
   if (box) box.style.display = "none";
-  if (stats) stats.innerHTML = "";
+  if (stats) { stats.innerHTML = ""; stats.style.display = "none"; }
   radioBioNow = null; radioShowBio(null);
 }
 
@@ -1195,6 +1195,7 @@ function radioRenderInfo(info, meta) {
 function radioUpdateInfoVisibility() {
   const box = $("radioInfo");
   if (!box) return;
+  if (radioInfoIdx < 0) { box.style.display = "none"; return; }  // no track showing (stopped, or "Checking what's playing...")
   const stats = $("radioStats"), img = $("radioArtistImg");
   const photo = radioWide() && img && img.getAttribute && img.getAttribute("src");
   box.style.display = (stats && stats.innerHTML) || radioBioNow || photo ? "" : "none";

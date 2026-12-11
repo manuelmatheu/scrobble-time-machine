@@ -111,9 +111,9 @@ async function lbArtistTopRecordings(mbid) {
 // second, so calls are spaced out. Throws when MusicBrainz is busy or fails (it often answers 503).
 let mbLastAt = 0;
 async function mbSearchArtists(name, limit) {
-  const wait = mbLastAt + 1100 - Date.now();
-  if (wait > 0) await lbSleep(wait);
-  mbLastAt = Date.now();
+  const at = Math.max(Date.now(), mbLastAt + 1100);  // reserve the slot first, so calls made together queue up
+  mbLastAt = at;
+  if (at > Date.now()) await lbSleep(at - Date.now());
   const r = await fetch("https://musicbrainz.org/ws/2/artist?" + new URLSearchParams({ query: 'artist:"' + name.replace(/"/g, "") + '"', fmt: "json", limit: String(limit) }));
   if (!r.ok) { const e = new Error("MusicBrainz HTTP " + r.status); e.status = r.status; throw e; }
   const d = await r.json();
