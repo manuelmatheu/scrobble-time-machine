@@ -4,7 +4,6 @@
 // Three requests, all open to the browser (CORS): Wikidata search -> Wikidata sitelinks -> Wikipedia summary.
 
 const WIKIDATA_API = "https://www.wikidata.org/w/api.php";
-const MBID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // The browser's language (primary subtag), for its Wikipedia; English when unknown
 function wikiLang() {

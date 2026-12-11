@@ -36,7 +36,8 @@ const u13 = Math.floor(new Date(2013, 5, 1).getTime() / 1000), u14 = Math.floor(
 for (const x of [0, 0.5, 0.999]) assert.equal(r.radioPickFromListens([L("late", u14), L("early", u13)], y14r, () => x).track, "late");
 assert.equal(r.radioPickFromListens([L("early", u13)], y14r), null);
 assert.equal(r.radioPickFromListens([], null), null);
-assert.deepEqual(r.radioPickFromListens([L("Airbag", u14, "sp1")], null, () => 0), { artist: "Radiohead", track: "Airbag", album: "OK Computer", page: null, year: 2014, spotifyId: "sp1" });
+assert.deepEqual(r.radioPickFromListens([L("Airbag", u14, "sp1")], null, () => 0), { artist: "Radiohead", track: "Airbag", album: "OK Computer", page: null, year: 2014, spotifyId: "sp1", artistMbid: null });
+assert.equal(r.radioPickFromListens([Object.assign(L("Airbag", u14), { artistMbid: "a74b1b7f-71a5-4011-9441-d0b5e4122711" })], null, () => 0).artistMbid, "a74b1b7f-71a5-4011-9441-d0b5e4122711");
 assert.equal(r.radioPickFromListens([L("a", u13), L("b", u14)], null, () => 0.99).track, "b");
 
 // radioRemaining / radioUrisFrom (matched is sparse and index-keyed)
@@ -160,9 +161,20 @@ const page = [sc("e3", T0 + 480), sc("e2", T0 + 240), sc("e1", T0), sc("o2", T0 
 const mom = r.radioMomentFromTracks(page, 1, 2 * 3600, 15);
 assert.deepEqual(mom.tracks.map(t => t.track), ["e1", "e2", "e3"]);  // in the order they were played
 assert.equal(mom.start, T0); assert.equal(mom.end, T0 + 480);
-assert.deepEqual(mom.tracks[0], { artist: "A", track: "e1", album: "Al", uts: T0, spotifyId: null });
+assert.deepEqual(mom.tracks[0], { artist: "A", track: "e1", album: "Al", uts: T0, spotifyId: null, artistMbid: null });
 assert.deepEqual(r.radioMomentFromTracks(page, 4, 2 * 3600, 15).tracks.map(t => t.track), ["o1", "o2"]);  // the point picks the session
 assert.equal(r.radioMomentFromTracks([sc("x", T0, { spotifyId: "sp9" })], 0, 3600, 15).tracks[0].spotifyId, "sp9");
+assert.equal(r.radioMomentFromTracks([sc("x", T0, { artistMbid: "m1" })], 0, 3600, 15).tracks[0].artistMbid, "m1");
+
+// radioExactMbid: a MusicBrainz hit counts only when it is the same name with a perfect score (no wrong bio)
+const LOW = [{ id: "low-id", name: "Low", score: 100 }, { id: "atl", name: "All Time Low", score: 88 }];
+assert.equal(r.radioExactMbid(LOW, "Low"), "low-id");
+assert.equal(r.radioExactMbid(LOW, "low "), "low-id");
+assert.equal(r.radioExactMbid([{ id: "x", name: "Down Low", score: 100 }], "Low"), null);
+assert.equal(r.radioExactMbid([{ id: "dp", name: "Daft Punk", score: 100 }], "Daft Punk feat. Pharrell Williams"), null);
+assert.equal(r.radioExactMbid([{ id: "low-id", name: "Low", score: 97 }], "Low"), null);
+assert.equal(r.radioExactMbid([], "Low"), null);
+assert.equal(r.radioExactMbid(null, "Low"), null);
 // a long session is cut at max, starting at the point
 const long = []; for (let k = 9; k >= 0; k--) long.push(sc("s" + k, T0 + k * 200));
 assert.deepEqual(r.radioMomentFromTracks(long, 9, 3600, 4).tracks.map(t => t.track), ["s0", "s1", "s2", "s3"]);

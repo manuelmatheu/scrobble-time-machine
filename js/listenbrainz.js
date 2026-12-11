@@ -46,8 +46,10 @@ function lbNormalizeListens(raw) {
     if (seen.has(key)) return;
     seen.add(key);
     const info = tm.additional_info || {};
+    const mbids = tm.mbid_mapping && Array.isArray(tm.mbid_mapping.artist_mbids) ? tm.mbid_mapping.artist_mbids : [];
     out.push({ artist: tm.artist_name, track: tm.track_name, album: tm.release_name || "", uts,
-      spotifyId: lbSpotifyIdFrom(info.spotify_id) || lbSpotifyIdFrom(info.origin_url) });
+      spotifyId: lbSpotifyIdFrom(info.spotify_id) || lbSpotifyIdFrom(info.origin_url),
+      artistMbid: MBID_RE.test(String(mbids[0] || "")) ? mbids[0] : null });  // the first artist's MusicBrainz id, when mapped
   });
   return out;
 }
@@ -105,17 +107,22 @@ async function lbArtistTopRecordings(mbid) {
   return (Array.isArray(d) ? d : []).map(x => x && x.recording_name).filter(Boolean);
 }
 
-// MusicBrainz: an artist's id from its name (the best match), for seeds that come from Spotify. MusicBrainz asks for one
-// request a second, so calls are spaced out.
+// MusicBrainz artist search: the best matches for a name, [{ id, name, score }]. MusicBrainz asks for one request a
+// second, so calls are spaced out. Throws when MusicBrainz is busy or fails (it often answers 503).
 let mbLastAt = 0;
-async function mbArtistMbid(name) {
+async function mbSearchArtists(name, limit) {
   const wait = mbLastAt + 1100 - Date.now();
   if (wait > 0) await lbSleep(wait);
   mbLastAt = Date.now();
-  const r = await fetch("https://musicbrainz.org/ws/2/artist?" + new URLSearchParams({ query: 'artist:"' + name.replace(/"/g, "") + '"', fmt: "json", limit: "1" }));
-  if (!r.ok) return null;
+  const r = await fetch("https://musicbrainz.org/ws/2/artist?" + new URLSearchParams({ query: 'artist:"' + name.replace(/"/g, "") + '"', fmt: "json", limit: String(limit) }));
+  if (!r.ok) { const e = new Error("MusicBrainz HTTP " + r.status); e.status = r.status; throw e; }
   const d = await r.json();
-  return (d && d.artists && d.artists[0] && d.artists[0].id) || null;
+  return (d && Array.isArray(d.artists) ? d.artists : []).map(a => ({ id: a.id, name: a.name, score: a.score }));
+}
+// An artist's id from its name (the best match), for Discover seeds that come from Spotify
+async function mbArtistMbid(name) {
+  const hits = await mbSearchArtists(name, 1);
+  return (hits[0] && hits[0].id) || null;
 }
 
 if (typeof module !== "undefined" && module.exports) {

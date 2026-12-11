@@ -1298,5 +1298,34 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
     global.fetch = realFetch; global.getSpotifyDevices = realDevices; global.spotifyPlay = stubPlay;
   }
 
+  // 32. the artist's MusicBrainz id travels from the listen to trackMeta, and radioArtistMbid finds one cheapest first
+  {
+    const MBID = "a74b1b7f-71a5-4011-9441-d0b5e4122711", AF = "52074ba6-e495-4ef3-9bb4-0703888a9f68";
+    reset();
+    global.spotifySearch = async (token, artist, track) => ({ uri: uriFor(track), name: track, album: { images: [] } });
+    global.lbListens = async () => ({ listens: [{ artist: "Radiohead", track: "Airbag", album: "", uts: 1500000000, spotifyId: null, artistMbid: MBID }], oldest: 1, latest: 2e9 });
+    assert.equal(await run("radioFill(1)"), 1);
+    assert.equal(run("trackMeta[0].artistMbid"), MBID, "a Library pick keeps the listen's artist id");
+    // a valid hint is used as is: no stats, no MusicBrainz
+    let statsCalls = 0; const searches = [];
+    global.lbTopArtists = async () => { statsCalls++; return { artists: [{ name: "Arcade Fire", mbid: AF, plays: 3 }], total: 1 }; };
+    global.lbTopRecordings = async () => ({ recordings: [], total: 0 });
+    global.mbSearchArtists = async (name, limit) => { searches.push([name, limit]); return [{ id: "low-id", name: "Low", score: 100 }]; };
+    run("radioPlayMapsCache = {}");
+    assert.equal(await run("radioArtistMbid('Radiohead', '" + MBID + "')"), MBID);
+    assert.equal(statsCalls, 0); assert.equal(searches.length, 0);
+    // no hint: the stats know the artist
+    assert.equal(await run("radioArtistMbid('Arcade Fire', null)"), AF);
+    assert.equal(searches.length, 0, "no MusicBrainz call when the stats have the id");
+    // no hint, stats down: one exact MusicBrainz search
+    run("radioPlayMapsCache = {}");
+    global.lbTopArtists = async () => { throw new Error("down"); };
+    assert.equal(await run("radioArtistMbid('Low', 'not-a-uuid')"), "low-id");
+    assert.deepEqual(searches, [["Low", 3]]);
+    // MusicBrainz busy: the lookup fails (the caller will not cache it)
+    global.mbSearchArtists = async () => { throw new Error("503"); };
+    await assert.rejects(run("radioArtistMbid('Low', null)"));
+  }
+
   console.log("radio engine: ok");
 })().catch(e => { console.error(e); process.exit(1); });

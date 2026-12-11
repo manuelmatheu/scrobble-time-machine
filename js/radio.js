@@ -40,7 +40,7 @@ function radioPickFromListens(listens, range, rand) {
   const inside = (listens || []).filter(l => !range || (l.uts >= range.from && l.uts <= range.to));
   if (!inside.length) return null;
   const l = inside[Math.floor((rand || Math.random)() * inside.length)];
-  return { artist: l.artist, track: l.track, album: l.album, page: null, year: new Date(l.uts * 1000).getFullYear(), spotifyId: l.spotifyId || null };
+  return { artist: l.artist, track: l.track, album: l.album, page: null, year: new Date(l.uts * 1000).getFullYear(), spotifyId: l.spotifyId || null, artistMbid: l.artistMbid || null };
 }
 
 function radioTrackKey(artist, track) {
@@ -97,7 +97,7 @@ function radioYearRange(year) {
 function radioMomentFromTracks(list, at, gapS, max) {
   const items = [];
   (Array.isArray(list) ? list : []).forEach((t, i) => {
-    if (t && t.artist && t.track && t.uts) items.push({ i, artist: t.artist, track: t.track, album: t.album || "", uts: t.uts, spotifyId: t.spotifyId || null });
+    if (t && t.artist && t.track && t.uts) items.push({ i, artist: t.artist, track: t.track, album: t.album || "", uts: t.uts, spotifyId: t.spotifyId || null, artistMbid: t.artistMbid || null });
   });
   if (!items.length) return null;
   items.sort((a, b) => a.uts - b.uts || b.i - a.i);
@@ -107,7 +107,7 @@ function radioMomentFromTracks(list, at, gapS, max) {
   while (s > 0 && items[s].uts - items[s - 1].uts <= gapS) s--;
   while (e < items.length - 1 && items[e + 1].uts - items[e].uts <= gapS) e++;
   if (e - s + 1 > max) { s = Math.max(s, Math.min(p, e - max + 1)); e = s + max - 1; }  // too long: start at the point
-  const run = items.slice(s, e + 1).map(x => ({ artist: x.artist, track: x.track, album: x.album, uts: x.uts, spotifyId: x.spotifyId }));
+  const run = items.slice(s, e + 1).map(x => ({ artist: x.artist, track: x.track, album: x.album, uts: x.uts, spotifyId: x.spotifyId, artistMbid: x.artistMbid }));
   return { tracks: run, start: run[0].uts, end: run[run.length - 1].uts };
 }
 
@@ -297,7 +297,7 @@ async function momentCollectBatch(user) {
   if (!m) return { picks: [], failed: 0, total: 1 };
   const moment = { id: ++radioMomentSeq, label: radioMomentLabel(m.start), chip: radioMomentChip(m.start), start: m.start, end: m.end, size: m.tracks.length };
   const year = new Date(m.start * 1000).getFullYear();
-  return { picks: m.tracks.map(t => ({ artist: t.artist, track: t.track, album: t.album, page: null, year, moment, spotifyId: t.spotifyId })), failed: 0, total: 1 };
+  return { picks: m.tracks.map(t => ({ artist: t.artist, track: t.track, album: t.album, page: null, year, moment, spotifyId: t.spotifyId, artistMbid: t.artistMbid })), failed: 0, total: 1 };
 }
 
 // The user's history at a glance: its span, the total and the listens per year (null when the stats are not computed, or
@@ -390,7 +390,7 @@ async function discoverSimilarCandidates() {
         discoverTopCache[a.mbid] = songs.slice(0, 10);
       }
       const options = discoverTopCache[a.mbid].filter(t => !radioSeen.has(radioTrackKey(a.name, t)));
-      if (options.length) out.push({ artist: a.name, track: options[Math.floor(Math.random() * options.length)], source: "Similar to " + seed.name });
+      if (options.length) out.push({ artist: a.name, track: options[Math.floor(Math.random() * options.length)], source: "Similar to " + seed.name, artistMbid: a.mbid });
     }));
   }
   return out;
@@ -414,7 +414,7 @@ async function discoverVet(user, c) {
   const artistPlays = artistInfo ? artistInfo.plays : null;
   const kind = discoverVerdict(artistPlays, trackPlays);
   if (kind === "skip") { radioSeen.add(radioTrackKey(c.artist, c.track)); return null; }
-  return { artist: c.artist, track: c.track, album: "", page: null, year: null, source: c.source, kind, artistPlays };
+  return { artist: c.artist, track: c.track, album: "", page: null, year: null, source: c.source, kind, artistPlays, artistMbid: c.artistMbid || null };
 }
 
 async function discoverIsSaved(uri) {
@@ -509,7 +509,8 @@ async function radioFill(want) {
           name: hit.name || p.track,
           artist: (hit.artists && hit.artists.length ? hit.artists.map(a => a.name).join(", ") : p.artist),
           album: p.album, page: p.page, year: p.year, art: radioCoverUrl(hit),
-          lfmArtist: p.artist, lfmTrack: p.track  // the scrobble's own names, for Last.fm getInfo lookups
+          lfmArtist: p.artist, lfmTrack: p.track,  // the listen's own names, for the play counts and the bio
+          artistMbid: p.artistMbid || null  // the artist's MusicBrainz id when the source had it, for the bio
         };
         if (p.source) Object.assign(trackMeta[idx], { source: p.source, kind: p.kind, artistPlays: p.artistPlays });
         else trackMeta[idx].fromPast = true;  // from your history (Library, and the past half of a Mix): shown as "From YEAR"
@@ -1116,23 +1117,40 @@ function radioPlayMaps(user) {
   return radioPlayMapsCache[k];
 }
 async function radioLoadPlayMaps(user) {
-  const load = async (fetchPage, pages, rowsOf, keyOf) => {
+  const mbidMap = new Map();  // artist name key -> MusicBrainz id, for the bio
+  const load = async (fetchPage, pages, rowsOf, keyOf, mbids) => {
     const map = new Map(); let done = 0, total = 0;
     for (let page = 0; page < pages; page++) {
       const d = await fetchPage(user, "all_time", 1000, page * 1000);
       if (!d) return { map, complete: false, ready: false };
       const rows = rowsOf(d);
       total = d.total;
-      rows.forEach(x => { const key = keyOf(x); map.set(key, (map.get(key) || 0) + x.plays); });
+      rows.forEach(x => { const key = keyOf(x); map.set(key, (map.get(key) || 0) + x.plays); if (mbids && x.mbid && !mbids.has(key)) mbids.set(key, x.mbid); });
       done += rows.length;
       if (done >= total || !rows.length) break;
     }
     return { map, complete: done >= total, ready: true };
   };
   const [a, t] = await Promise.all([
-    load(lbTopArtists, LB_VET_ARTIST_PAGES, d => d.artists, x => radioNameKey(x.name)),
+    load(lbTopArtists, LB_VET_ARTIST_PAGES, d => d.artists, x => radioNameKey(x.name), mbidMap),
     load(lbTopRecordings, LB_VET_RECORDING_PAGES, d => d.recordings, x => radioNameKey(x.artist) + "||" + radioNameKey(x.track))]);
-  return { artists: a.map, tracks: t.map, artistsComplete: a.complete, tracksComplete: t.complete, ready: a.ready && t.ready };
+  return { artists: a.map, tracks: t.map, artistMbids: mbidMap, artistsComplete: a.complete, tracksComplete: t.complete, ready: a.ready && t.ready };
+}
+
+// A MusicBrainz search hit counts only when it is the same name with a perfect score: no bio beats a wrong one
+function radioExactMbid(artists, name) {
+  const hit = Array.isArray(artists) ? artists[0] : null;
+  return hit && hit.id && hit.score === 100 && radioNameKey(hit.name) === radioNameKey(name) ? hit.id : null;
+}
+
+// The artist's MusicBrainz id, cheapest source first: the listen or pick (hint), the stats, one exact MusicBrainz search.
+// null when none is sure; throws when MusicBrainz is busy (so the caller does not keep the answer).
+async function radioArtistMbid(artist, hint) {
+  if (MBID_RE.test(String(hint || ""))) return hint;
+  const maps = await radioPlayMaps(radioUser).catch(() => null);
+  const known = maps && maps.artistMbids && maps.artistMbids.get(radioNameKey(artist));
+  if (known) return known;
+  return radioExactMbid(await mbSearchArtists(artist, 3), artist);
 }
 // { plays } for an artist (null plays when unknown), or null when the stats could not be loaded
 async function radioArtistInfoP(user, artist) {
@@ -1424,7 +1442,7 @@ async function saveMomentPlaylist() {
 
 // ===== node test exports (no-op in browsers) =====
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { radioVolumeIcon, radioPickTime, radioWeightsFor, radioPickFromListens, radioTrackKey, radioFirstYear, radioNameKey, radioPlaysText, radioStatsHtml, radioYearRange, radioMomentFromTracks, radioMomentLabel, radioMomentChip, radioMomentMeta, radioHomeHeadline, radioSessionTitle, radioLibraryYears, radioChipText, radioRateLimitText, radioRemaining, radioUrisFrom, radioShouldRefill, radioSeamDue, radioCoverUrl, radioTransportRequest, radioQueueRowHtml, radioArtistPhotoFromSpotify, radioArtistId, discoverParseStation, discoverInterleave, discoverShuffle, discoverVerdict, discoverStatsHtml, mixKindAt, radioRemoteLeft };
+  module.exports = { radioVolumeIcon, radioPickTime, radioWeightsFor, radioPickFromListens, radioTrackKey, radioFirstYear, radioNameKey, radioPlaysText, radioStatsHtml, radioYearRange, radioMomentFromTracks, radioMomentLabel, radioMomentChip, radioMomentMeta, radioHomeHeadline, radioSessionTitle, radioLibraryYears, radioChipText, radioRateLimitText, radioRemaining, radioUrisFrom, radioShouldRefill, radioSeamDue, radioCoverUrl, radioTransportRequest, radioQueueRowHtml, radioArtistPhotoFromSpotify, radioArtistId, radioExactMbid, discoverParseStation, discoverInterleave, discoverShuffle, discoverVerdict, discoverStatsHtml, mixKindAt, radioRemoteLeft };
 }
 
 // A resized window changes how many Up next rows fit (wide layout)

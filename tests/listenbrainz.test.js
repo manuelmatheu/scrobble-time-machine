@@ -25,7 +25,12 @@ const raw = (over, info) => Object.assign({ listened_at: 1500000000, track_metad
 (async () => {
   // lbNormalizeListens: Spotify IDs, duplicates, missing fields, album
   const withUrl = raw({}, { origin_url: "https://open.spotify.com/track/5iHGwGiLwmicVeum5dKryB" });
-  assert.deepEqual(lbNormalizeListens([withUrl]), [{ artist: "Radiohead", track: "Airbag", album: "OK Computer", uts: 1500000000, spotifyId: "5iHGwGiLwmicVeum5dKryB" }]);
+  assert.deepEqual(lbNormalizeListens([withUrl]), [{ artist: "Radiohead", track: "Airbag", album: "OK Computer", uts: 1500000000, spotifyId: "5iHGwGiLwmicVeum5dKryB", artistMbid: null }]);
+  // the first artist's MusicBrainz id, when ListenBrainz mapped the listen
+  const mapped = raw(); mapped.track_metadata.mbid_mapping = { artist_mbids: ["a74b1b7f-71a5-4011-9441-d0b5e4122711", "b"] };
+  assert.equal(lbNormalizeListens([mapped])[0].artistMbid, "a74b1b7f-71a5-4011-9441-d0b5e4122711");
+  const badMbid = raw(); badMbid.track_metadata.mbid_mapping = { artist_mbids: ["nope"] };
+  assert.equal(lbNormalizeListens([badMbid])[0].artistMbid, null);
   assert.equal(lbNormalizeListens([raw({}, { spotify_id: "https://open.spotify.com/track/abc?si=x" })])[0].spotifyId, "abc");
   assert.equal(lbNormalizeListens([raw({}, { origin_url: "https://www.youtube.com/watch?v=x" })])[0].spotifyId, null);
   assert.equal(lbNormalizeListens([raw()])[0].spotifyId, null);
@@ -83,6 +88,12 @@ const raw = (over, info) => Object.assign({ listened_at: 1500000000, track_metad
   assert.equal(asked[0], "https://musicbrainz.org/ws/2/artist?query=artist%3A%22Radiohead%22&fmt=json&limit=1");
   assert.equal(await mbArtistMbid("Nobody"), null);
   assert.equal(slept.length, 1, "the second lookup waited");
+  // mbSearchArtists: the hits with their names and scores; a busy MusicBrainz throws
+  reset(); vm.runInThisContext("mbLastAt = 0");
+  answers.push({ status: 200, body: { artists: [{ id: "low", name: "Low", score: 100 }] } }, { status: 503, body: {} });
+  assert.deepEqual(await mbSearchArtists("Low", 3), [{ id: "low", name: "Low", score: 100 }]);
+  assert.equal(asked[0], "https://musicbrainz.org/ws/2/artist?query=artist%3A%22Low%22&fmt=json&limit=3");
+  await assert.rejects(mbSearchArtists("Low", 3));
 
   // lbFetch: errors carry the status; a 429 sets the cooldown and the next call waits it out first
   reset(); answers.push({ status: 404, body: { error: "Cannot find user" } });
