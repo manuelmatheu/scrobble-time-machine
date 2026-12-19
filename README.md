@@ -16,6 +16,7 @@ Scrobble Time Machine connects your listening history (kept on [ListenBrainz](ht
   - **When:** every year, or one year you pick
 - **This moment** - while Moments plays, a panel says when it was ("Tuesday, March 11, 2014 · evening"), with **Save this moment** (a Spotify playlist named after it) and **Next moment**
 - **Up next and artist info** - click a queued song to jump to it; your play counts for the artist and the track
+- **More from this artist** - one tap on the playing song queues 3 more by the same artist right after it (your most played in Library, their top songs you haven't heard in Discover); the current song plays to the end first
 - **Play on** - pick a speaker or another device on your Spotify account; a running radio moves with its queue, and on a computer the volume slider sets the speaker's volume
 - **Pick it up on your phone** - start a radio on the computer, open the app on your phone and tap Open radio
 - **Installable** - add it to your phone's home screen like an app
