@@ -19,7 +19,7 @@ A song comes on and you want to stay with it for a while. One tap queues 3 more 
 
 ## Design
 
-**1. The button.** In the controls row, after Next (on phones it sits at the row's right end, so play stays centered): `#radioMoreBtn`, a `radio-btn` with `ph-user-sound`, `aria-label="More from <artist>"`, and a tooltip with the same words. Hidden when: no radio is running, `radioActiveHow === "moments"`, `radioFollower()`, or the playing track is not one of this session's (`uriToIndices`). Disabled with a busy look while its own lookup runs (`radioMoreBusy`). `radioRenderNow()` keeps it in step with the playing track.
+**1. The button.** In the controls row, after Next (on phones it sits at the row's right end, so play stays centered): `#radioMoreBtn`, a `radio-btn` with `ph-list-plus`, `aria-label="More from <artist>"`, and a tooltip with the same words. Hidden when: no radio is running, `radioActiveHow === "moments"`, `radioFollower()`, or the playing track is not one of this session's (`uriToIndices`). Disabled with a busy look while its own lookup runs (`radioMoreBusy`). `radioRenderNow()` keeps it in step with the playing track.
 
 **2. Candidates** (`radioMoreCandidates(artist, station)`, async; the name is `trackMeta[idx].lfmArtist` when present, so it matches ListenBrainz's keys):
 - *Played:* the `tracks` map of `radioPlayMaps(user)` (keys `radioNameKey(artist) + "||" + radioNameKey(track)`, top 3000 recordings), filtered by the artist's key, sorted by plays. The key is normalized (lowercase, remaster tags gone), which is fine to search with. When the stats are not ready, this source is empty.
@@ -47,7 +47,7 @@ The shift logic is pure on plain objects: `radioShiftInsert(matched, meta, count
 
 ## Decided while building
 
-- Icon: `ph-user-sound` (an artist), for the button and the chip; `plus-circle` read as "add to playlist", `repeat` as repeat-one. The chip uses the quiet `past` colors.
+- Icon: `ph-list-plus` (songs added to the list), for the button and the chip; owner's pick from nine candidates on the icon canvas (https://claude.ai/artifact/7D39BfRNCspSbUmVFb1xpP). The "More from <artist>" label and tooltip say whose songs. The chip uses the quiet `past` colors.
 - Next on an inserted song skips that song only, as everywhere else.
 - If the playing song changed during the lookup, the songs go after the one playing when they are ready.
 - `more` travels in the hand-off note, so a follower shows the chip.

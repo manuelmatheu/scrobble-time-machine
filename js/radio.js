@@ -1421,9 +1421,9 @@ function radioChipText(m) {
   if (m.moment) return m.moment.chip;
   return m.fromPast && m.year ? "From " + m.year : "";
 }
-// The chip's look: More from <artist> (the artist icon), new music (sparkle, accent) or your past (clock, quiet)
+// The chip's look: More from <artist> (list plus: songs added), new music (sparkle, accent) or your past (clock, quiet)
 function radioChipKind(m) {
-  if (m && m.more) return { cls: "past", icon: "ph ph-user-sound" };
+  if (m && m.more) return { cls: "past", icon: "ph ph-list-plus" };
   if (m && m.source) return { cls: "", icon: "ph-fill ph-sparkle" };
   return { cls: "past", icon: "ph ph-clock" };
 }

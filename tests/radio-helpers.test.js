@@ -291,10 +291,10 @@ assert.equal(r.radioArtistId(null), "");
 {
   const m = { more: "Radiohead", source: "Similar to Blur", fromPast: true, year: 2009, name: "Creep", artist: "Radiohead" };
   assert.equal(r.radioChipText(m), "More from Radiohead");
-  assert.deepEqual(r.radioChipKind(m), { cls: "past", icon: "ph ph-user-sound" });
+  assert.deepEqual(r.radioChipKind(m), { cls: "past", icon: "ph ph-list-plus" });
   assert.deepEqual(r.radioChipKind({ source: "Last.fm pick" }), { cls: "", icon: "ph-fill ph-sparkle" });
   assert.deepEqual(r.radioChipKind({ fromPast: true, year: 2009 }), { cls: "past", icon: "ph ph-clock" });
-  assert.match(r.radioQueueRowHtml(3, m, s => s), /radio-chip past"><i class="ph ph-user-sound"[^>]*><\/i><span>More from Radiohead/);
+  assert.match(r.radioQueueRowHtml(3, m, s => s), /radio-chip past"><i class="ph ph-list-plus"[^>]*><\/i><span>More from Radiohead/);
 }
 
 console.log("radio helpers: ok");
