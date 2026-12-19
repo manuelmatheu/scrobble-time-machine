@@ -171,6 +171,36 @@ function radioShouldRefill(s, lowWater) {
   return !!s.active && !s.refilling && !s.exhausted && s.remaining <= lowWater;
 }
 
+// More from <artist>: put entries ([{ uri, meta }]) right after idx; the songs after it move down. The queue's maps are keyed
+// by index (sparse), so they are rebuilt; returns { matched, meta, count } and leaves the inputs alone.
+function radioShiftInsert(matched, meta, count, idx, entries) {
+  const n = entries.length, m2 = {}, t2 = {};
+  for (let i = 0; i < count; i++) {
+    const j = i > idx ? i + n : i;
+    if (matched[i] !== undefined) m2[j] = matched[i];
+    if (meta[i] !== undefined) t2[j] = meta[i];
+  }
+  entries.forEach((e, k) => { m2[idx + 1 + k] = e.uri; t2[idx + 1 + k] = e.meta; });
+  return { matched: m2, meta: t2, count: count + n };
+}
+
+// More from <artist>: the songs to try, in order. played: [{ track, plays }] by that artist, most played first; top: the
+// artist's top song names. Library starts with songs you played, Discover with top songs you did not, Mix alternates
+// (played first); whichever runs short, the other goes on. Each name once. -> [{ track, fromPast }]
+function radioMoreOrder(played, top, station) {
+  const playedKeys = new Set(played.map(p => radioNameKey(p.track)));
+  const mine = played.map(p => ({ track: p.track, fromPast: true }));
+  const fresh = top.filter(t => !playedKeys.has(radioNameKey(t))).map(t => ({ track: t, fromPast: false }));
+  let list;
+  if (station === "discover") list = fresh.concat(mine);
+  else if (station === "mix") {
+    list = [];
+    for (let k = 0; k < Math.max(mine.length, fresh.length); k++) { if (mine[k]) list.push(mine[k]); if (fresh[k]) list.push(fresh[k]); }
+  } else list = mine.concat(fresh);
+  const seen = new Set();
+  return list.filter(c => { const k = radioNameKey(c.track); if (!k || seen.has(k)) return false; seen.add(k); return true; });
+}
+
 // ===== Stations =====
 const RADIO_STATIONS = {
   library: { blurb: "Your own listens: songs or whole moments, any year or one", eyebrow: "Library radio", headline: "Your library, shuffled across every year.", title: "Library radio", button: "Start Library radio" },
@@ -900,7 +930,7 @@ function radioResetHero() {
   $("radioPlay").innerHTML = '<i class="ph-fill ph-play"></i>';
   radioInfoIdx = -1; radioHideInfo();
   radioPhotoId = ""; radioPhotoSpotify = undefined; radioShowArtistPhoto(null);
-  radioShowSource("");
+  radioShowSource(""); radioSyncMore();
   radioMomentShown = null;
   if ($("radioMoment")) $("radioMoment").style.display = "none";
 }
@@ -920,21 +950,22 @@ function radioShowChecking() {
   // Nor the rest of the view: no now-playing track (heart, chip), no source chip, and the song's info and moment panels go
   // (their buttons act on the now-playing track). The next reading brings them back.
   highlightNowPlaying(-1);
-  radioShowSource("");
+  radioShowSource(""); radioSyncMore();
   radioInfoIdx = -1; radioHideInfo();
   radioMomentShown = null;
   if ($("radioMoment")) $("radioMoment").style.display = "none";
   if (radioMinimized) radioSyncHome();
 }
 
-// The "why this track" chip next to NOW PLAYING (Discover only)
-function radioShowSource(text, past) {
+// The "why this track" chip next to NOW PLAYING; kind is radioChipKind()'s look (none: new music's)
+function radioShowSource(text, kind) {
   const el = $("radioSource");
   if (!el) return;
+  kind = kind || { cls: "", icon: "ph-fill ph-sparkle" };
   el.style.display = text ? "" : "none";
-  if (el.classList) el.classList[past ? "add" : "remove"]("past");
+  if (el.classList) el.classList[kind.cls === "past" ? "add" : "remove"]("past");
   const ic = $("radioSourceIcon");
-  if (ic) ic.className = past ? "ph ph-clock" : "ph-fill ph-sparkle";
+  if (ic) ic.className = kind.icon;
   const t = $("radioSourceText");
   if (t) t.textContent = text || "";
 }
@@ -1373,8 +1404,8 @@ function radioRenderNow(track, paused) {
   radioNowLabel = (track.name || (meta && meta.name) || "") + (artists ? " \u00b7 " + artists : "");
   radioNowPaused = !!paused;
   radioSyncVolume();
-  const fromPast = radioActive && meta && meta.fromPast && meta.year;
-  radioShowSource(radioActive && meta ? radioChipText(meta) : "", !!fromPast);
+  radioShowSource(radioActive && meta ? radioChipText(meta) : "", meta ? radioChipKind(meta) : null);
+  radioSyncMore();
   if (radioMinimized) radioSyncHome();
   radioSyncMoment();
   radioSyncInfo();
@@ -1385,9 +1416,16 @@ function radioRenderNow(track, paused) {
 // Why a track is playing: the Discover reason, the moment's date (Library in Moments) or the year it is from
 function radioChipText(m) {
   if (!m) return "";
+  if (m.more) return "More from " + m.more;
   if (m.source) return m.source;
   if (m.moment) return m.moment.chip;
   return m.fromPast && m.year ? "From " + m.year : "";
+}
+// The chip's look: More from <artist> (the artist icon), new music (sparkle, accent) or your past (clock, quiet)
+function radioChipKind(m) {
+  if (m && m.more) return { cls: "past", icon: "ph ph-user-sound" };
+  if (m && m.source) return { cls: "", icon: "ph-fill ph-sparkle" };
+  return { cls: "past", icon: "ph ph-clock" };
 }
 
 // One Up next row: cover (https only, so the URL is safe in an attribute), title and artist.
@@ -1398,8 +1436,8 @@ function radioQueueRowHtml(idx, m, esc, newMoment) {
     ? '<img class="radio-row-art" src="' + m.art + '" alt="" loading="lazy">'
     : '<div class="radio-row-art"></div>';
   const text = radioChipText(m);
-  const chip = !text ? '' : m.source ? '<span class="radio-chip"><i class="ph-fill ph-sparkle" aria-hidden="true"></i><span>' + esc(text) + '</span></span>'
-    : '<span class="radio-chip past"><i class="ph ph-clock" aria-hidden="true"></i><span>' + esc(text) + '</span></span>';
+  const kind = radioChipKind(m);
+  const chip = !text ? '' : '<span class="radio-chip' + (kind.cls ? ' ' + kind.cls : '') + '"><i class="' + kind.icon + '" aria-hidden="true"></i><span>' + esc(text) + '</span></span>';
   return '<div class="radio-row radio-row-play' + (newMoment ? ' moment-start' : '') + '" onclick="radioPlayFrom(' + idx + ')">' + art
     + '<div class="radio-row-text"><div class="radio-row-title">' + esc(m.name) + '</div><div class="radio-row-artist">' + esc(m.artist) + '</div></div>' + chip + '</div>';
 }
@@ -1519,9 +1557,123 @@ async function saveMomentPlaylist() {
   await saveAsPlaylist($("momentSaveBtn"), uris, m.label, () => radioMomentShown === m.id);
 }
 
+// ===== More from this artist =====
+// One tap on the playing song queues MORE_FROM_COUNT songs by its artist right after it; the rest of Up next moves down.
+// They reach Spotify at the end of the current song (the seam), so nothing is cut. Not in Moments (a moment is what you
+// played then), not on a follower (the driver adds songs). Design: docs/superpowers/specs/2026-12-19-more-from-artist-design.md
+
+// Can the playing song (at idx) take More from <artist>?
+function radioMoreAllowed(idx) {
+  return !!radioActive && radioActiveHow !== "moments" && !radioFollower() && idx >= 0 && !!matchedUris[idx] && !!trackMeta[idx];
+}
+// The artist name as the listen has it (ListenBrainz keys and searches use it), else Spotify's first artist
+function radioMoreArtist(m) {
+  return (m && (m.lfmArtist || String(m.artist || "").split(", ")[0])) || "";
+}
+// The button follows the playing song (radioRenderNow, and the hero's resets)
+function radioSyncMore() {
+  const btn = $("radioMoreBtn");
+  if (!btn) return;
+  const idx = typeof nowPlayingIndex === "number" ? nowPlayingIndex : -1;
+  const ok = radioMoreAllowed(idx);
+  btn.style.display = ok ? "" : "none";
+  if (!ok) return;
+  const label = "More from " + radioMoreArtist(trackMeta[idx]);
+  btn.setAttribute("aria-label", label); btn.title = label;
+  btn.disabled = radioMoreBusy;
+  btn.setAttribute("aria-busy", radioMoreBusy ? "true" : "false");
+}
+
+// Songs by the artist that you played, most played first, from the play maps (your top recordings): [{ track, plays }]
+function radioMorePlayed(maps, artist) {
+  if (!maps || !maps.tracks) return [];
+  const pre = radioNameKey(artist) + "||", out = [];
+  maps.tracks.forEach((plays, key) => { if (key.startsWith(pre) && key.length > pre.length) out.push({ track: key.slice(pre.length), plays }); });
+  return out.sort((a, b) => b.plays - a.plays);
+}
+// The artist's top songs: ListenBrainz with the artist's id, else (no id, a failure, a 401) Spotify's artist search
+async function radioMoreTop(artist, mbid) {
+  let songs = [];
+  if (mbid && !lbTopSongsOff) {
+    try { songs = await lbArtistTopRecordings(mbid); }
+    catch (e) { if (e && e.status === 401) lbTopSongsOff = true; }
+  }
+  if (!songs.length) songs = await spotifyArtistTopTracks(await getSpotifyToken(), artist).catch(() => []);
+  return songs;
+}
+
+async function radioMoreFromArtist() {
+  const idx = nowPlayingIndex;
+  if (!radioMoreAllowed(idx) || radioMoreBusy) return;
+  const sid = radioSession, cur = trackMeta[idx], artist = radioMoreArtist(cur), station = radioActiveStation;
+  radioMoreBusy = true; radioSyncMore();
+  try {
+    const token = await getSpotifyToken();
+    if (!token || sid !== radioSession) return;
+    if (spotifyBlockedFor() > 0) { showStatus(spotifyLimitMessage(), "error"); return; }
+    const maps = await radioPlayMaps(radioUser).catch(() => null);
+    if (sid !== radioSession) return;
+    const mbid = cur.artistMbid || (maps && maps.artistMbids && maps.artistMbids.get(radioNameKey(artist))) || null;
+    const top = await radioMoreTop(artist, mbid).catch(() => []);
+    if (sid !== radioSession) return;
+    const curKey = radioNameKey(cur.lfmTrack || cur.name);
+    const list = radioMoreOrder(radioMorePlayed(maps, artist), top, station).filter(c => radioNameKey(c.track) !== curKey);
+    const entries = [];
+    for (const c of list) {
+      if (entries.length >= MORE_FROM_COUNT || spotifyBlockedFor() > 0) break;
+      const cached = (artist + "||" + c.track).toLowerCase() in searchCache;  // no pause needed before the next one
+      const hit = await spotifySearch(token, artist, c.track);
+      if (sid !== radioSession) return;
+      // a song already in this session (played or queued) is not "more"
+      if (hit && !uriToIndices[hit.uri] && !entries.some(e => e.uri === hit.uri)) {
+        radioSeen.add(radioTrackKey(artist, c.track));
+        const meta = {
+          name: hit.name || c.track,
+          artist: (hit.artists && hit.artists.length ? hit.artists.map(a => a.name).join(", ") : artist),
+          album: (hit.album && hit.album.name) || "", page: null, year: null, art: radioCoverUrl(hit),
+          lfmArtist: artist, lfmTrack: c.track, artistMbid: mbid, more: artist
+        };
+        if (c.fromPast) meta.fromPast = true;
+        entries.push({ uri: hit.uri, meta });
+        if (entries.length >= MORE_FROM_COUNT) break;
+      }
+      if (!cached) await radioSleep(SEARCH_DELAY);
+      if (sid !== radioSession) return;
+    }
+    if (!entries.length) {
+      if (spotifyBlockedFor() > 0) showStatus(spotifyLimitMessage(), "error");
+      else showStatus("No more songs by " + artist + " found.", "warn");
+      return;
+    }
+    radioMoreInsert(entries, idx);
+  } finally {
+    radioMoreBusy = false; radioSyncMore();
+  }
+}
+
+// Put the songs after the one playing now (the song may have changed during the lookup: they still come next), then let the
+// seam send them: the current song becomes the last one Spotify was sent, so everything after it is swapped in near its end
+function radioMoreInsert(entries, fallbackIdx) {
+  const at = nowPlayingIndex >= 0 && matchedUris[nowPlayingIndex] ? nowPlayingIndex : fallbackIdx;
+  const r = radioShiftInsert(matchedUris, trackMeta, allTrackCount, at, entries);
+  matchedUris = r.matched; trackMeta = r.meta; allTrackCount = r.count;
+  uriToIndices = {};
+  for (let i = 0; i < allTrackCount; i++) if (matchedUris[i]) registerUri(matchedUris[i], i);
+  entries.forEach(e => sessionQueue.add(e.uri));
+  totalMatched += entries.length;
+  radioRenderQueue();
+  const playing = (sdkPlaying() ? _sdkCurrentUri : radioCurrentUri) || matchedUris[at];
+  radioContextLastUri = playing;
+  // No seam on a phone driver, nor without a recent reading of the device: re-issue from where the song is (as a top-up does)
+  if (radioPhoneDriver() || (!radioCanSeam() && !radioPaused)) radioReissue();
+  else if (radioPaused && !radioCanSeam()) radioPendingReissue = true;
+  checkLikedTracks();
+  if (typeof handoffChanged === "function") handoffChanged();
+}
+
 // ===== node test exports (no-op in browsers) =====
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { radioVolumeIcon, radioPickTime, radioWeightsFor, radioPickFromListens, radioTrackKey, radioFirstYear, radioNameKey, radioPlaysText, radioStatsHtml, radioYearRange, radioMomentFromTracks, radioMomentLabel, radioMomentChip, radioMomentMeta, radioHomeHeadline, radioSessionTitle, radioLibraryYears, radioChipText, radioRateLimitText, radioRemaining, radioUrisFrom, radioShouldRefill, radioSeamDue, radioCoverUrl, radioTransportRequest, radioQueueRowHtml, radioArtistPhotoFromSpotify, radioArtistId, radioExactMbid, radioPhotoChoice, discoverParseStation, discoverInterleave, discoverShuffle, discoverVerdict, discoverStatsHtml, mixKindAt, radioRemoteLeft };
+  module.exports = { radioShiftInsert, radioMoreOrder, radioChipKind, radioVolumeIcon, radioPickTime, radioWeightsFor, radioPickFromListens, radioTrackKey, radioFirstYear, radioNameKey, radioPlaysText, radioStatsHtml, radioYearRange, radioMomentFromTracks, radioMomentLabel, radioMomentChip, radioMomentMeta, radioHomeHeadline, radioSessionTitle, radioLibraryYears, radioChipText, radioRateLimitText, radioRemaining, radioUrisFrom, radioShouldRefill, radioSeamDue, radioCoverUrl, radioTransportRequest, radioQueueRowHtml, radioArtistPhotoFromSpotify, radioArtistId, radioExactMbid, radioPhotoChoice, discoverParseStation, discoverInterleave, discoverShuffle, discoverVerdict, discoverStatsHtml, mixKindAt, radioRemoteLeft };
 }
 
 // A resized window changes how many Up next rows fit (wide layout)

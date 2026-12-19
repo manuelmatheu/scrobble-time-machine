@@ -162,6 +162,8 @@ A living document tracking planned features, improvements, and ideas for future 
 
 ## Next up (v2.x)
 
+- [ ] More from this artist (design: `docs/superpowers/specs/2026-12-19-more-from-artist-design.md`): one tap on the playing song queues 3 more by the same artist right after it (your plays in Library, their top songs in Discover, both in Mix), swapped in at the end of the current song; hidden in Moments
+
 - [ ] Sonos: Spotify answers `403 "Restricted device"` to `play` and `next` on it, so STM cannot skip, play from a row or top up the queue there, and a failed play falls back to this browser. Show a clear message instead of moving the music, and/or send up to 100 tracks in the first play so the queue lasts longer
 - [ ] "Not for me" on Discover picks: a dislike button so a Last.fm recommendation (track, or the whole artist) never comes back. Last.fm has no ban API anymore, so keep the list in `localStorage` and drop it in `discoverVet()`; it would sync across devices once there is a backend (see Future)
 - [ ] Autoplay: when the app opens (username saved, Spotify connected), start the last station with its last settings by itself, as an opt-in setting. Browsers block sound until the user interacts with the page (the SDK needs `activateElement()` from a click), so in this browser it may need one tap: prepare the queue on load and show a single "Resume <station> radio" button; a session followed on another Spotify Connect device can start with no tap

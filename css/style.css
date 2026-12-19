@@ -222,6 +222,7 @@ button.spotify-badge:hover { border-color:var(--spotify-green); }
 .volume-range::-moz-range-thumb { width:14px; height:14px; border:none; border-radius:50%; background:var(--text-primary); }
 .radio-play:hover { background:var(--text-secondary); }
 .radio-btn.liked { color:var(--lastfm-red-text); }
+.radio-btn.radio-more:disabled { color:var(--text-muted); cursor:progress; }  /* More from <artist> is looking up its songs */
 .radio-upnext-title { font-size:22px; font-weight:700; color:var(--text-primary); margin-bottom:10px; }
 .radio-upnext { background:var(--bg-secondary); border:1px solid var(--border-subtle); border-radius:12px; overflow:hidden; }
 .radio-row { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 16px; min-height:44px; box-sizing:border-box; }
@@ -247,6 +248,8 @@ button.spotify-badge:hover { border-color:var(--spotify-green); }
   .radio-eyebrow-row { min-height:24px; }  /* the chip is 24px tall: the row keeps that height without one, so the title (and the heart beside it) sits at the same place */
   .radio-hero-text .radio-heart-title { display:inline-flex; position:absolute; right:0; top:20px; }  /* centered on the first line of the title (24px row + 4px + half a 28px line - half the 44px button) */
   #radioHeart { display:none; }  /* the controls row keeps prev / play / next, centered */
+  .radio-controls { position:relative; }
+  .radio-controls .radio-more { position:absolute; right:0; }  /* at the row's right end, so play stays in the middle */
 }
 
 @media (max-width:720px) { .radio-volume.sdk { display:none; } }

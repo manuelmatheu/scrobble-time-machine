@@ -258,6 +258,7 @@
         <button class="radio-btn" onclick="playerPrev()" aria-label="Previous"><i class="ph-fill ph-skip-back"></i></button>
         <button class="radio-btn radio-play" id="radioPlay" onclick="playerPlayPause()" aria-label="Play or pause"><i class="ph-fill ph-play"></i></button>
         <button class="radio-btn" onclick="playerNext()" aria-label="Next"><i class="ph-fill ph-skip-forward"></i></button>
+        <button class="radio-btn radio-more" id="radioMoreBtn" onclick="radioMoreFromArtist()" aria-label="More from this artist" style="display:none"><i class="ph ph-user-sound" aria-hidden="true"></i></button>
         <div class="radio-volume" id="radioVolumeWrap"><i class="ph ph-speaker-high" id="radioVolumeIcon" aria-hidden="true"></i><input type="range" class="volume-range" id="radioVolume" min="0" max="100" value="80" aria-label="Volume" oninput="setVolume(this)"></div>
       </div>
     </section>
