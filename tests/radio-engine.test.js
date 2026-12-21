@@ -1486,5 +1486,77 @@ const uriFor = name => "spotify:track:" + name.replace(/ /g, "_");
     global.wikiArtistBio = keepWiki; global.mbSearchArtists = keepSearch; global.radioSleep = keepSleep;
   }
 
+  // More from <artist>: 3 songs by the playing song's artist go right after it; Spotify gets them at the seam, not now
+  {
+    const keep = { maps: global.radioPlayMaps, lbTop: global.lbArtistTopRecordings, spTop: global.spotifyArtistTopTracks, sleep: global.radioSleep };
+    let searched = [], topAsked = [], mapsNow;
+    global.radioSleep = async () => {};
+    global.radioPlayMaps = async () => mapsNow;
+    global.lbArtistTopRecordings = async mbid => { topAsked.push(mbid); return ["Creep", "No Surprises", "Lucky", "Let Down"]; };
+    global.spotifyArtistTopTracks = async () => [];
+    global.spotifySearch = async (token, artist, track) => { searched.push(track); return { uri: uriFor(track), name: track, artists: [{ name: artist }], album: { images: [] } }; };
+    const setup = how => {
+      reset(); statuses = []; played = []; searched = []; topAsked = [];
+      global.showStatus = m => statuses.push(m); global.spotifyPlay = async (token, uris) => { played.push(uris); return true; };
+      run("radioActiveStation = 'library'; radioActiveHow = '" + how + "'; sdkReady = true; playbackDeviceId = null; radioContextLastUri = 'spotify:track:Old_B';");
+      run("matchedUris = { 0: uriFor0, 1: 'spotify:track:Old_A', 2: 'spotify:track:Old_B' }; allTrackCount = 3; nowPlayingIndex = 0; _sdkCurrentUri = uriFor0;".replace(/uriFor0/g, "'spotify:track:Creep'"));
+      run("uriToIndices = { 'spotify:track:Creep': [0], 'spotify:track:Old_A': [1], 'spotify:track:Old_B': [2] }; sessionQueue = new Set(Object.keys(uriToIndices));");
+      run("trackMeta = { 0: { name: 'Creep', artist: 'Radiohead', lfmArtist: 'Radiohead', lfmTrack: 'Creep', artistMbid: 'a74b1b7f-71a5-4011-9441-d0b5e4122711' }, 1: { name: 'Old A' }, 2: { name: 'Old B' } };");
+      mapsNow = { tracks: new Map([["radiohead||karma police", 40], ["radiohead||airbag", 12], ["blur||song 2", 99]]), artistMbids: new Map() };
+    };
+    const names = () => { const out = []; for (let i = 0; i < run("allTrackCount"); i++) out.push(run("trackMeta[" + i + "] && trackMeta[" + i + "].name")); return out; };
+
+    // Library: your plays first (most played), then a top song; the playing song is not repeated; Up next moves down
+    setup("songs");
+    await run("radioMoreFromArtist()");
+    assert.deepEqual(names(), ["Creep", "karma police", "airbag", "No Surprises", "Old A", "Old B"]);
+    assert.deepEqual(run("uriToIndices['spotify:track:Old_B']"), [5], "the reverse map follows the move");
+    assert.equal(run("trackMeta[1].more"), "Radiohead");
+    assert.equal(run("trackMeta[1].fromPast"), true);
+    assert.equal(run("trackMeta[3].fromPast"), undefined, "a top song you did not play");
+    assert.equal(run("radioChipText(trackMeta[3])"), "More from Radiohead");
+    assert.deepEqual(topAsked, ["a74b1b7f-71a5-4011-9441-d0b5e4122711"], "the listen's artist id asks ListenBrainz");
+    assert.equal(run("radioContextLastUri"), "spotify:track:Creep", "the seam fires at the end of the playing song");
+    assert.equal(played.length, 0, "nothing is cut: no play request before the seam");
+    assert.equal(run("radioUnsentUris().length"), 5);
+    assert.equal(run("radioMoreBusy"), false);
+    assert.equal(run("sessionQueue.has('spotify:track:airbag')"), true);
+
+    // Discover: songs you have not played come first
+    setup("songs"); run("radioActiveStation = 'discover'");
+    await run("radioMoreFromArtist()");
+    assert.deepEqual(names().slice(1, 4), ["No Surprises", "Lucky", "Let Down"]);
+    assert.equal(run("trackMeta[1].fromPast"), undefined);
+
+    // a song already in this session is skipped, and the search goes on to the next
+    setup("songs"); run("matchedUris[1] = 'spotify:track:karma_police'; uriToIndices = { 'spotify:track:Creep': [0], 'spotify:track:karma_police': [1], 'spotify:track:Old_B': [2] };");
+    await run("radioMoreFromArtist()");
+    assert.deepEqual(names().slice(1, 4), ["airbag", "No Surprises", "Lucky"]);
+
+    // Moments: the button does nothing (a moment is what you played then)
+    setup("moments");
+    await run("radioMoreFromArtist()");
+    assert.equal(run("allTrackCount"), 3); assert.equal(searched.length, 0);
+
+    // nothing found: a warn toast, the queue as it was
+    setup("songs"); mapsNow = null;
+    global.lbArtistTopRecordings = async () => [];
+    await run("radioMoreFromArtist()");
+    assert.equal(run("allTrackCount"), 3);
+    assert.ok(statuses.some(m => /No more songs by Radiohead found/.test(m)));
+    global.lbArtistTopRecordings = async () => ["Creep", "No Surprises", "Lucky", "Let Down"];
+
+    // on another device with no recent reading there is no seam to wait for: re-issue from the playing song
+    setup("songs"); run("sdkReady = false; remoteNow = null; radioStartedAt = 0; radioCurrentUri = 'spotify:track:Creep'; radioLastPos = 61000;");
+    await run("radioMoreFromArtist()");
+    await new Promise(r => setImmediate(r));
+    assert.equal(played.length, 1);
+    assert.equal(played[0][0], "spotify:track:Creep");
+    assert.equal(played[0][1], "spotify:track:karma_police");
+
+    global.radioPlayMaps = keep.maps; global.lbArtistTopRecordings = keep.lbTop; global.spotifyArtistTopTracks = keep.spTop; global.radioSleep = keep.sleep;
+    global.spotifySearch = defaultSearch; run("sdkReady = false; nowPlayingIndex = -1;");
+  }
+
   console.log("radio engine: ok");
 })().catch(e => { console.error(e); process.exit(1); });

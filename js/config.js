@@ -67,6 +67,7 @@ let likedSet = new Set();
 // Library Radio
 const RADIO_START_TRACKS = 1;   // tracks matched before playback starts: the first sound should not wait for a full queue
 const RADIO_REFILL = 8;         // tracks added per top-up
+const MORE_FROM_COUNT = 3;      // songs one tap on More from <artist> queues after the playing one
 const RADIO_CONCURRENCY = 4;    // parallel ListenBrainz reads per round
 const RADIO_MAX_ATTEMPTS = 40;  // ListenBrainz reads per fill before giving up
 const RADIO_UPNEXT_ROWS = 6;    // rows shown in the Up next list (phones, tablets)
@@ -118,6 +119,7 @@ let lbTopSongsOff = false;  // ListenBrainz refused an artist's top songs (401, 
 let radioLastfmUser = "";  // the optional Last.fm username: only Discover's Last.fm station uses it
 let radioInfoIdx = -1;          // index whose bio/plays panel is showing (or loading)
 let radioPlayMapsCache = {};  // radioPlayMaps(): your play counts from ListenBrainz stats (a promise per lowercased user)
+let radioMoreBusy = false;  // More from <artist> is looking up its songs (the button waits)
 // Library options: how it plays ("songs" = random scrobbles, "moments" = stretches of consecutive scrobbles, in order)
 // and when (0 = every year, else one year). radioHow / radioYear are the home card's picks; the active ones belong to the session.
 let radioHow = "songs", radioActiveHow = "songs";

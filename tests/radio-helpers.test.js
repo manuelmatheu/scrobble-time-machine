@@ -261,4 +261,40 @@ assert.equal(r.radioArtistId({ artists: [] }), "");
 assert.equal(r.radioArtistId({ artists: [{ name: "local", uri: "spotify:local:a:b" }] }), "");
 assert.equal(r.radioArtistId(null), "");
 
+// radioShiftInsert: More from <artist> goes right after the playing song; later songs move down, sparse gaps and duplicates kept
+{
+  const matched = { 0: "a", 1: "b", 3: "d", 4: "a" }, meta = { 0: { n: "a" }, 1: { n: "b" }, 3: { n: "d" }, 4: { n: "a2" } };
+  const r1 = r.radioShiftInsert(matched, meta, 5, 1, [{ uri: "x", meta: { n: "x" } }, { uri: "y", meta: { n: "y" } }]);
+  assert.deepEqual(r1.matched, { 0: "a", 1: "b", 2: "x", 3: "y", 5: "d", 6: "a" });
+  assert.equal(r1.count, 7);
+  assert.equal(r1.meta[2].n, "x"); assert.equal(r1.meta[6].n, "a2"); assert.equal(r1.meta[4], undefined);  // the gap at 2 moved to 4
+  assert.deepEqual(matched, { 0: "a", 1: "b", 3: "d", 4: "a" }, "inputs untouched");
+  const r2 = r.radioShiftInsert({ 0: "a" }, { 0: {} }, 1, 0, [{ uri: "x", meta: {} }]);  // playing the last song: appended
+  assert.deepEqual(r2.matched, { 0: "a", 1: "x" }); assert.equal(r2.count, 2);
+}
+
+// radioMoreOrder: Library plays yours first, Discover new ones first, Mix alternates; each name once (by radioNameKey)
+{
+  const played = [{ track: "karma police", plays: 40 }, { track: "airbag", plays: 12 }];
+  const top = ["Creep", "Karma Police", "No Surprises"];
+  const names = l => l.map(c => c.track + (c.fromPast ? "*" : ""));
+  assert.deepEqual(names(r.radioMoreOrder(played, top, "library")), ["karma police*", "airbag*", "Creep", "No Surprises"]);
+  assert.deepEqual(names(r.radioMoreOrder(played, top, "discover")), ["Creep", "No Surprises", "karma police*", "airbag*"]);
+  assert.deepEqual(names(r.radioMoreOrder(played, top, "mix")), ["karma police*", "Creep", "airbag*", "No Surprises"]);
+  assert.deepEqual(names(r.radioMoreOrder([], top, "library")), ["Creep", "Karma Police", "No Surprises"], "nothing played: top songs");
+  assert.deepEqual(names(r.radioMoreOrder(played, [], "discover")), ["karma police*", "airbag*"], "no top songs: yours");
+  assert.deepEqual(r.radioMoreOrder([], [], "mix"), []);
+  assert.deepEqual(names(r.radioMoreOrder([], ["Song", "Song - 2011 Remaster"], "library")), ["Song"], "a remaster is the same song");
+}
+
+// More from <artist>: its own chip text and look, ahead of the Discover reason or the year
+{
+  const m = { more: "Radiohead", source: "Similar to Blur", fromPast: true, year: 2009, name: "Creep", artist: "Radiohead" };
+  assert.equal(r.radioChipText(m), "More from Radiohead");
+  assert.deepEqual(r.radioChipKind(m), { cls: "past", icon: "ph ph-list-plus" });
+  assert.deepEqual(r.radioChipKind({ source: "Last.fm pick" }), { cls: "", icon: "ph-fill ph-sparkle" });
+  assert.deepEqual(r.radioChipKind({ fromPast: true, year: 2009 }), { cls: "past", icon: "ph ph-clock" });
+  assert.match(r.radioQueueRowHtml(3, m, s => s), /radio-chip past"><i class="ph ph-list-plus"[^>]*><\/i><span>More from Radiohead/);
+}
+
 console.log("radio helpers: ok");

@@ -2,7 +2,13 @@
 
 A living document tracking planned features, improvements, and ideas for future development.
 
-## v2.14 (current) ✅
+## v2.15 (current) ✅
+
+- [x] More from this artist (design: `docs/superpowers/specs/2026-12-19-more-from-artist-design.md`): one tap on the playing song queues 3 more by the same artist right after it (your plays in Library, their top songs in Discover, both in Mix), swapped in at the end of the current song; hidden in Moments. Icon: list plus, picked on the icon canvas
+
+---
+
+## v2.14 ✅
 
 - [x] History from ListenBrainz (design: `docs/superpowers/specs/2026-12-03-listenbrainz-source-design.md`): Last.fm put its API behind Pro on 2026-12-01 (error 33 for every read). Library, Moments, one year and Mix pick a random time weighted by the yearly totals and read the listens around it; the home card count and the year list come from the same stats
 - [x] Discover: similar artists and their top songs from ListenBrainz, seeded by your top artists there (else Spotify's, found on MusicBrainz); Last.fm's station stays, for an optional Last.fm username
